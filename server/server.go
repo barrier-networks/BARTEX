@@ -1843,9 +1843,14 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	// Shared post-create flow (seed + seed intent + background goal decomposition + engine.Run), reusing the same launchTask as spawn_task.
 	// launchTask is async internally and never blocks the UI — goal decomposition visibly proceeds in the background.
-	s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
+	launch := func() {
+		s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
+	}
 	if req.PacuRun != nil {
-		s.startPacuRun(t, *req.PacuRun, pacuKeysFrom(req.Credentials))
+		// The agents are told to triage Pacu's output, so they start after the run.
+		s.startPacuRun(t, *req.PacuRun, pacuKeysFrom(req.Credentials), launch)
+	} else {
+		launch()
 	}
 	writeJSON(w, 201, taskDTO(t, s.resolvedTaskStatus(t)))
 }

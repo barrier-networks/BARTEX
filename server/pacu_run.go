@@ -29,8 +29,9 @@ import (
 // The read-only Pacu assessment is a fixed sequence of modules, so it needs no
 // planner or worker: the server runs it once per AWS credential of the task and
 // writes the raw output under <data>/tasks/<id>/cloud-recon/pacu/<account>/.
-// It works with no LLM configured. When one is, the agents triage that output
-// instead of driving Pacu themselves.
+// It works with no LLM configured. The task's planner and workers start only
+// once the run has ended, so they triage complete output instead of driving
+// Pacu themselves or reading a directory that is still being filled.
 //
 // Only enumeration and analysis modules are listed here. Every prompt Pacu
 // raises is answered "n", so a module can neither install a dependency nor
@@ -248,7 +249,8 @@ func (p *pacuRunner) all(ctx context.Context, keys []pacuKeys) {
 }
 
 func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
-	home, err := os.MkdirTemp(p.dir, ".home-")
+	// Outside the task directory: agents read that directory, and this holds the keys.
+	home, err := os.MkdirTemp("", "bartex-pacu-")
 	if err != nil {
 		return err
 	}
@@ -360,19 +362,22 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 	return nil
 }
 
-// startPacuRun runs the assessment in the background. It is called after the
-// task and its credentials are stored.
-func (s *Server) startPacuRun(t *Task, req pacuRunReq, keys []pacuKeys) {
+// startPacuRun runs the assessment in the background, then calls launch, which
+// starts the task's planner and workers. It is called after the task and its
+// credentials are stored. launch runs exactly once, also when the run is skipped.
+func (s *Server) startPacuRun(t *Task, req pacuRunReq, keys []pacuKeys, launch func()) {
 	emit := func(summary string, isErr bool) {
 		log.Printf("[pacu] task %s: %s", t.ID, summary)
 		s.engine.emitActivity(t, db.Activity{Worker: "pacu", Kind: "text", Summary: summary, IsError: isErr})
 	}
 	if len(keys) == 0 {
 		emit("Pacu run skipped: the task has no AWS credentials", true)
+		launch()
 		return
 	}
 	if _, err := exec.LookPath("pacu"); err != nil {
 		emit("Pacu run skipped: pacu is not installed on this instance", true)
+		launch()
 		return
 	}
 	p := &pacuRunner{
@@ -386,8 +391,12 @@ func (s *Server) startPacuRun(t *Task, req pacuRunReq, keys []pacuKeys) {
 	go func() {
 		ctx, cancel := context.WithTimeout(s.ctx, pacuRunTimeout)
 		defer cancel()
-		emit(fmt.Sprintf("Pacu run started for %d credential(s), regions %s", len(keys), strings.Join(req.Regions, ", ")), false)
+		// The agents start whatever happens to the run, a panic included.
+		defer launch()
+		emit(fmt.Sprintf("Pacu run started for %d credential(s), regions %s; the task's agents start when it ends",
+			len(keys), strings.Join(req.Regions, ", ")), false)
 		p.all(ctx, keys)
+		emit("Pacu run ended; starting the task's agents", false)
 	}()
 }
 

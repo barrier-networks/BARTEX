@@ -170,7 +170,7 @@ export default function CloudAssessmentPage() {
     ];
     if (credentialed && serverPacu) {
       lines.push(
-        "2) Credentialed read: the server is already running Pacu's read-only enumeration and IAM privilege-escalation path analysis with this task's credentials (domain=aws), and writes the raw output to this task's cloud-recon/pacu directory. Do not run Pacu again. Triage that output, and add a CSPM-style posture review across IAM, network, logging, encryption and public-access settings for anything it does not cover.",
+        "2) Credentialed read: before this task's agents started, the server ran Pacu's read-only enumeration and IAM privilege-escalation path analysis with this task's credentials (domain=aws). The run has finished. Its raw output is in the task directory under cloud-recon/pacu (../cloud-recon/pacu from an intent's working directory), one folder per account ID, one log per step. Do not run Pacu again. Triage that output, and add a CSPM-style posture review across IAM, network, logging, encryption and public-access settings for anything it does not cover.",
       );
     } else if (credentialed) {
       lines.push(

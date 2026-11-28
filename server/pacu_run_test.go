@@ -101,6 +101,9 @@ func TestPacuRunSequenceAndCleanup(t *testing.T) {
 		}
 	}
 	for home := range f.homes {
+		if strings.HasPrefix(home, p.dir) {
+			t.Errorf("Pacu home %s is inside the task directory, where agents read", home)
+		}
 		if _, err := os.Stat(home); !os.IsNotExist(err) {
 			t.Errorf("Pacu home %s, which holds the keys, was not removed", home)
 		}
