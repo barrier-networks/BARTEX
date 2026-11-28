@@ -5,9 +5,11 @@ import "os"
 // secretEnv lists the credentials read from the environment only at startup:
 // BARTEX_PG_DSN and BARTEX_SECRET_KEY by NewManager, the API keys by agent.FromEnv inside New.
 // The legacy BARRIER_* / ARTEX_* spellings are listed too: config.ApplyLegacyEnv
-// mirrors them to BARTEX_* without clearing the originals.
+// mirrors them to BARTEX_* without clearing the originals. The BARTEX_AWS_* keys
+// are read at package init (aws_access.go).
 var secretEnv = []string{
 	"BARTEX_PG_DSN", "BARTEX_SECRET_KEY",
+	"BARTEX_AWS_ACCESS_KEY_ID", "BARTEX_AWS_SECRET_ACCESS_KEY",
 	"BARRIER_PG_DSN", "BARRIER_SECRET_KEY",
 	"ARTEX_PG_DSN", "ARTEX_SECRET_KEY",
 	"ANTHROPIC_API_KEY", "OPENAI_API_KEY",

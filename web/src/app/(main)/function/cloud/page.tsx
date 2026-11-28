@@ -4,9 +4,10 @@ import * as React from "react";
 
 import { useRouter } from "next/navigation";
 
-import { CloudIcon, KeyRoundIcon, ShieldCheckIcon } from "lucide-react";
+import { CloudIcon, ExternalLinkIcon, KeyRoundIcon, ShieldCheckIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -31,12 +32,78 @@ export default function CloudAssessmentPage() {
   const [secretKey, setSecretKey] = React.useState("");
   const [sessionToken, setSessionToken] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
+  const [setupScript, setSetupScript] = React.useState("");
+  // Role access: the server assumes a role the customer creates from a Launch Stack link.
+  // Only offered when the instance has its own AWS identity configured.
+  const [roleAccess, setRoleAccess] = React.useState(false);
+  const [useRole, setUseRole] = React.useState(false);
+  const [launchUrls, setLaunchUrls] = React.useState<Record<string, string>>({});
+  const [verified, setVerified] = React.useState<Record<string, string>>({});
+
+  const validAccounts = parseList(accounts).filter((id) => /^\d{12}$/.test(id));
+  const accountKey = validAccounts.join(",");
+  const firstRegion = parseList(regions)[0] ?? "";
+
+  React.useEffect(() => {
+    api
+      .awsAccess()
+      .then((r) => {
+        setRoleAccess(r.enabled === true);
+        setUseRole(r.enabled === true);
+      })
+      .catch(() => setRoleAccess(false));
+  }, []);
+
+  // Links are fetched ahead of the click: the external ID in each is issued by the server.
+  React.useEffect(() => {
+    if (!roleAccess) return;
+    let cancelled = false;
+    for (const id of accountKey.split(",").filter(Boolean)) {
+      api
+        .awsAccess(id, firstRegion)
+        .then((r) => {
+          const url = r.launch_url;
+          if (!cancelled && url) setLaunchUrls((prev) => ({ ...prev, [id]: url }));
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [roleAccess, accountKey, firstRegion]);
+
+  async function verify(id: string) {
+    setVerified((prev) => ({ ...prev, [id]: "checking" }));
+    try {
+      await api.verifyAwsAccess(id);
+      setVerified((prev) => ({ ...prev, [id]: "ok" }));
+    } catch (e) {
+      setVerified((prev) => ({ ...prev, [id]: String(e) }));
+    }
+  }
+
+  // Loaded up front so the copy buttons can write to the clipboard inside the click.
+  React.useEffect(() => {
+    fetch("/aws-assessment-access.sh")
+      .then((r) => (r.ok ? r.text() : ""))
+      .then(setSetupScript)
+      .catch(() => setSetupScript(""));
+  }, []);
 
   function parseList(s: string): string[] {
     return s
       .split(/[\n,]/)
       .map((x) => x.trim())
       .filter(Boolean);
+  }
+
+  // setupCommand wraps the setup script as one pasteable command. With exactly one
+  // in-scope account, the script refuses to run against any other account.
+  function setupCommand(action: "create" | "delete"): string {
+    if (!setupScript) return "";
+    const ids = parseList(accounts);
+    const account = ids.length === 1 && /^\d{12}$/.test(ids[0]) ? ` --account ${ids[0]}` : "";
+    return `bash -s -- ${action}${account} <<'BARTEX_SETUP'\n${setupScript.trimEnd()}\nBARTEX_SETUP\n`;
   }
 
   function buildGoal(accountIds: string[], regionList: string[]): string {
@@ -65,13 +132,18 @@ export default function CloudAssessmentPage() {
     const accountIds = parseList(accounts);
     const regionList = parseList(regions);
 
-    if (credentialed && (!accessKeyId.trim() || !secretKey.trim())) {
+    const viaRole = credentialed && useRole;
+    if (viaRole && (accountIds.length === 0 || accountIds.length !== validAccounts.length)) {
+      toast.error("Role access needs the 12-digit ID of every in-scope account");
+      return;
+    }
+    if (credentialed && !viaRole && (!accessKeyId.trim() || !secretKey.trim())) {
       toast.error("Credentialed assessment needs an access key ID and secret access key");
       return;
     }
 
     const credentials: TaskCredentialInput[] = [];
-    if (credentialed) {
+    if (credentialed && !viaRole) {
       const noteParts = ["AWS read-only, scoped"];
       if (accountIds.length) noteParts.push(`accounts=${accountIds.join(" ")}`);
       if (regionList.length) noteParts.push(`regions=${regionList.join(" ")}`);
@@ -92,6 +164,7 @@ export default function CloudAssessmentPage() {
         description: `Read-only AWS cloud assessment of account(s): ${accountIds.join(", ") || "operator-authorized account"}`,
         goal: buildGoal(accountIds, regionList),
         credentials,
+        awsRoleAccounts: viaRole ? accountIds : [],
       });
       toast.success("Cloud assessment task created");
       router.push(`/function/tasks/detail?id=${encodeURIComponent(task.id)}`);
@@ -159,8 +232,83 @@ export default function CloudAssessmentPage() {
             </div>
             <Switch checked={credentialed} onCheckedChange={setCredentialed} />
           </div>
-          {credentialed ? (
+          {credentialed && roleAccess ? (
+            <div className="flex gap-2">
+              <Button size="sm" variant={useRole ? "default" : "outline"} onClick={() => setUseRole(true)}>
+                One-click role
+              </Button>
+              <Button size="sm" variant={useRole ? "outline" : "default"} onClick={() => setUseRole(false)}>
+                Access keys
+              </Button>
+            </div>
+          ) : null}
+          {credentialed && useRole ? (
+            <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">
+                For each account: sign in to it in the AWS console, open Launch Stack and create the stack. It adds a
+                read-only role that only this BARTEX instance can assume. Delete the stack to remove the access.
+              </p>
+              {validAccounts.length === 0 ? (
+                <p className="text-xs text-muted-foreground">Enter the in-scope account IDs above.</p>
+              ) : null}
+              {validAccounts.map((id) => (
+                <div key={id} className="flex flex-wrap items-center gap-2 rounded-md border p-3">
+                  <code className="text-xs">{id}</code>
+                  {launchUrls[id] ? (
+                    <Button asChild size="sm" variant="outline">
+                      <a href={launchUrls[id]} target="_blank" rel="noreferrer">
+                        <ExternalLinkIcon /> Launch Stack
+                      </a>
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={verified[id] === "checking"}
+                    onClick={() => void verify(id)}
+                  >
+                    {verified[id] === "checking" ? "Checking…" : "Verify"}
+                  </Button>
+                  {verified[id] === "ok" ? (
+                    <span className="flex items-center gap-1 text-xs">
+                      <ShieldCheckIcon className="size-3.5" /> Role works
+                    </span>
+                  ) : null}
+                  {verified[id] && verified[id] !== "ok" && verified[id] !== "checking" ? (
+                    <span className="w-full break-words text-xs text-destructive">{verified[id]}</span>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {credentialed && !useRole ? (
             <>
+              <div className="space-y-2 rounded-md border p-3">
+                <Label>No keys yet?</Label>
+                <p className="text-xs text-muted-foreground">
+                  Copy the setup command and paste it into AWS CloudShell in the account to assess. It creates a
+                  read-only IAM user that expires after 7 days and prints the keys to enter below. Run the removal
+                  command when the assessment is done.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <CopyButton
+                    text={setupCommand("create")}
+                    label="Copy setup command"
+                    successMessage="Setup command copied"
+                  />
+                  <Button asChild size="sm" variant="outline">
+                    <a href="https://console.aws.amazon.com/cloudshell/home" target="_blank" rel="noreferrer">
+                      <ExternalLinkIcon /> Open CloudShell
+                    </a>
+                  </Button>
+                  <CopyButton
+                    text={setupCommand("delete")}
+                    label="Copy removal command"
+                    successMessage="Removal command copied"
+                    variant="ghost"
+                  />
+                </div>
+              </div>
               <div className="grid gap-2">
                 <Label>Access key ID</Label>
                 <Input

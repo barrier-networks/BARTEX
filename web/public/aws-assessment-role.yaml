@@ -1,0 +1,51 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Read-only role for a BARTEX cloud assessment. BARTEX assumes it with the
+  external ID below. Delete this stack to remove the access.
+
+# The Cloud Assessment page fills both parameters through its Launch Stack link.
+# The role name is fixed because BARTEX derives the role ARN from the account ID.
+Parameters:
+  TrustedPrincipalArn:
+    Type: String
+    Description: ARN of the IAM user that the BARTEX instance runs as.
+    AllowedPattern: ^arn:aws:iam::\d{12}:user/.+$
+  ExternalId:
+    Type: String
+    Description: External ID that BARTEX issued for this account.
+    AllowedPattern: ^[0-9a-f]{32}$
+
+Resources:
+  AssessmentRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: BartexAssessment
+      Description: Read-only access for a BARTEX cloud assessment.
+      # Matches awsAssessmentSession in server/aws_access.go.
+      MaxSessionDuration: 43200
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref TrustedPrincipalArn
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/SecurityAudit
+        - arn:aws:iam::aws:policy/job-function/ViewOnlyAccess
+      Policies:
+        - PolicyName: bartex-assessment-limits
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: NoRoleAssumption
+                Effect: Deny
+                Action: sts:AssumeRole
+                Resource: "*"
+
+Outputs:
+  RoleArn:
+    Value: !GetAtt AssessmentRole.Arn
