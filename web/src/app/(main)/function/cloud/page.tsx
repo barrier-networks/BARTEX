@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -21,12 +22,33 @@ import type { TaskCredentialInput } from "@/lib/types";
 // the cloud-recon skill and Pacu (headless, read-only). Scoped keys are stored as
 // a task credential (sealed at rest); account IDs and regions go into the goal so
 // the agent enumerates only within the named scope.
+// The regions every AWS account has enabled by default; opt-in regions are left out.
+const AWS_REGIONS = [
+  "us-east-1",
+  "us-east-2",
+  "us-west-1",
+  "us-west-2",
+  "ca-central-1",
+  "sa-east-1",
+  "eu-west-1",
+  "eu-west-2",
+  "eu-west-3",
+  "eu-central-1",
+  "eu-north-1",
+  "ap-south-1",
+  "ap-northeast-1",
+  "ap-northeast-2",
+  "ap-northeast-3",
+  "ap-southeast-1",
+  "ap-southeast-2",
+];
+
 export default function CloudAssessmentPage() {
   const router = useRouter();
 
   const [name, setName] = React.useState("");
   const [accounts, setAccounts] = React.useState("");
-  const [regions, setRegions] = React.useState("us-east-1");
+  const [regions, setRegions] = React.useState<string[]>(["us-east-1"]);
   const [credentialed, setCredentialed] = React.useState(true);
   const [accessKeyId, setAccessKeyId] = React.useState("");
   const [secretKey, setSecretKey] = React.useState("");
@@ -42,7 +64,7 @@ export default function CloudAssessmentPage() {
 
   const validAccounts = parseList(accounts).filter((id) => /^\d{12}$/.test(id));
   const accountKey = validAccounts.join(",");
-  const firstRegion = parseList(regions)[0] ?? "";
+  const firstRegion = regions[0] ?? "";
 
   React.useEffect(() => {
     api
@@ -107,10 +129,8 @@ export default function CloudAssessmentPage() {
   }
 
   function buildGoal(accountIds: string[], regionList: string[]): string {
-    const scope = accountIds.length
-      ? accountIds.join(", ")
-      : "(no account IDs given — restrict to the operator's authorized account only)";
-    const regionLine = regionList.length ? regionList.join(", ") : "us-east-1";
+    const scope = accountIds.join(", ");
+    const regionLine = regionList.join(", ");
     const lines = [
       `Perform an AUTHORIZED, read-only AWS cloud security assessment of account(s): ${scope}. Regions: ${regionLine}.`,
       "",
@@ -130,13 +150,19 @@ export default function CloudAssessmentPage() {
 
   async function launch() {
     const accountIds = parseList(accounts);
-    const regionList = parseList(regions);
-
-    const viaRole = credentialed && useRole;
-    if (viaRole && (accountIds.length === 0 || accountIds.length !== validAccounts.length)) {
-      toast.error("Role access needs the 12-digit ID of every in-scope account");
+    // In the order of AWS_REGIONS, whatever order they were ticked in.
+    const regionList = AWS_REGIONS.filter((r) => regions.includes(r));
+    if (regionList.length === 0) {
+      toast.error("Select at least one region");
       return;
     }
+
+    // The server refuses a goal that names no target, and the account IDs are the target.
+    if (accountIds.length === 0 || accountIds.length !== validAccounts.length) {
+      toast.error("Enter the 12-digit ID of every in-scope AWS account");
+      return;
+    }
+    const viaRole = credentialed && useRole;
     if (credentialed && !viaRole && (!accessKeyId.trim() || !secretKey.trim())) {
       toast.error("Credentialed assessment needs an access key ID and secret access key");
       return;
@@ -209,8 +235,30 @@ export default function CloudAssessmentPage() {
             />
           </div>
           <div className="grid gap-2">
-            <Label>Regions</Label>
-            <Input value={regions} onChange={(e) => setRegions(e.target.value)} placeholder="us-east-1, eu-west-1" />
+            <div className="flex items-center justify-between">
+              <Label>Regions</Label>
+              <div className="flex gap-1">
+                <Button size="sm" variant="ghost" onClick={() => setRegions(AWS_REGIONS)}>
+                  All
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setRegions([])}>
+                  None
+                </Button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {AWS_REGIONS.map((r) => (
+                <Label key={r} className="font-mono font-normal text-xs">
+                  <Checkbox
+                    checked={regions.includes(r)}
+                    onCheckedChange={(on) =>
+                      setRegions((prev) => (on === true ? [...prev, r] : prev.filter((x) => x !== r)))
+                    }
+                  />
+                  {r}
+                </Label>
+              ))}
+            </div>
           </div>
         </CardContent>
       </Card>

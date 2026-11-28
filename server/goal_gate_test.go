@@ -12,6 +12,9 @@ func TestGoalGateCheck(t *testing.T) {
 		"ipv4":               strings.Repeat("recon ", 25) + "10.0.0.5 and map every listening service before any test.",
 		"localhost port":     strings.Repeat("verify ", 25) + "localhost:3000 health endpoints respond identically before and after config reload.",
 		"path":               strings.Repeat("review ", 25) + "the module at /app/data/core for hardcoded secrets and report each hit.",
+		"aws account ids":    "Perform an AUTHORIZED, read-only AWS cloud security assessment of account(s): 123456789012, 210987654321. Regions: eu-west-2.",
+		"aws account id":     strings.Repeat("review ", 25) + "the IAM posture of AWS account 123456789012 from a read-only position.",
+		"aws arn":            strings.Repeat("review ", 25) + "the trust policy of arn:aws:iam::123456789012:role/Deploy and report who can assume it.",
 		"targetless opt-out": "[targetless] " + strings.Repeat("summarize ", 20) + "the attached material into a prioritized hypothesis list.",
 	}
 	good["targetless short but marked"] = "[targetless] analyze nothing"
@@ -19,6 +22,8 @@ func TestGoalGateCheck(t *testing.T) {
 	bad := map[string]string{
 		"no target long": strings.Repeat("do a thorough security review of everything and report anything interesting that comes up during the exploration phase of this audit, thanks. ", 2),
 		"too short":      "audit the site",
+		"bare 12 digits": strings.Repeat("count ", 25) + "to 123456789012 and report how long the whole exercise took end to end.",
+		"account no id":  "Perform an AUTHORIZED, read-only AWS cloud security assessment of account(s): (no account IDs given). Regions: us-east-1.",
 		"short and bare": "find bugs",
 	}
 	for name, g := range good {

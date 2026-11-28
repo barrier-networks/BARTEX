@@ -21,11 +21,14 @@ var (
 	goalIPv4RE       = regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?\b`)
 	goalLocalhostRE  = regexp.MustCompile(`(?i)\blocalhost:[0-9]+\b`)
 	goalPathRE       = regexp.MustCompile(`(?i)(^|\s)/[a-z0-9_-]+(/[a-z0-9_.-]+)+`)
+	// A cloud assessment's target is an account, not a host: an ARN, or a 12-digit
+	// AWS account ID introduced by the word "account".
+	goalAWSRE = regexp.MustCompile(`(?i)\barn:aws[a-z-]*:\S+|\baccounts?(\(s\))?(\s+ids?)?:?\s+\d{12}\b`)
 )
 
 // goalGateCheck returns a descriptive error when the goal is too ambiguous to
 // dispatch workers against. Order: explicit opt-out, length floor, target
-// presence (URL, domain, IPv4, localhost:port, or absolute path).
+// presence (URL, domain, IPv4, localhost:port, absolute path, or AWS account).
 func goalGateCheck(goal string) error {
 	g := strings.TrimSpace(goal)
 	if goalTargetlessRE.MatchString(g) {
@@ -35,8 +38,8 @@ func goalGateCheck(goal string) error {
 		return errors.New("goal is too short to carry a testable objective (min 80 chars): name the target and what counts as success; add the literal marker [targetless] only for genuinely target-less analysis tasks")
 	}
 	if goalURLRE.MatchString(g) || goalDomainRE.MatchString(g) ||
-		goalIPv4RE.MatchString(g) || goalLocalhostRE.MatchString(g) || goalPathRE.MatchString(g) {
+		goalIPv4RE.MatchString(g) || goalLocalhostRE.MatchString(g) || goalPathRE.MatchString(g) || goalAWSRE.MatchString(g) {
 		return nil
 	}
-	return errors.New("goal names no target: include the URL/host/IP/path under test (or the literal marker [targetless] for target-less analysis tasks) so workers cannot be dispatched against an unrelated asset")
+	return errors.New("goal names no target: include the URL/host/IP/path or AWS account ID under test (or the literal marker [targetless] for target-less analysis tasks) so workers cannot be dispatched against an unrelated asset")
 }
