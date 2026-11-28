@@ -6,6 +6,7 @@ require (
 	github.com/Autumn-27/norma v0.4.11
 	github.com/aws/aws-sdk-go-v2 v1.48.2
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.5
+	github.com/aws/aws-sdk-go-v2/service/organizations v1.63.2
 	github.com/aws/aws-sdk-go-v2/service/sts v1.53.2
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0

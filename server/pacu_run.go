@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -33,8 +34,11 @@ import (
 
 const (
 	pacuStepTimeout = 30 * time.Minute
-	pacuRunTimeout  = 4 * time.Hour
-	pacuProfile     = "bartex"
+	// Under the 12-hour life of the role's keys.
+	pacuRunTimeout = 11 * time.Hour
+	// Accounts assessed at once. Each has its own Pacu home and session.
+	pacuParallel = 3
+	pacuProfile  = "bartex"
 )
 
 // pacuModule is one step: a module name and its arguments. Arguments are split
@@ -167,15 +171,24 @@ func (p *pacuRunner) all(ctx context.Context, keys []pacuKeys) {
 		p.emit("Pacu run could not start: "+err.Error(), true)
 		return
 	}
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, pacuParallel)
 	for i, k := range keys {
-		if ctx.Err() != nil {
-			p.emit("Pacu run stopped: "+context.Cause(ctx).Error(), true)
-			return
-		}
-		if err := p.one(ctx, i, k); err != nil {
-			p.emit(fmt.Sprintf("Pacu run for credential %d of %d stopped: %v", i+1, len(keys), err), true)
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			if ctx.Err() != nil {
+				p.emit(fmt.Sprintf("Pacu run for credential %d of %d not started: %v", i+1, len(keys), context.Cause(ctx)), true)
+				return
+			}
+			if err := p.one(ctx, i, k); err != nil {
+				p.emit(fmt.Sprintf("Pacu run for credential %d of %d stopped: %v", i+1, len(keys), err), true)
+			}
+		}()
 	}
+	wg.Wait()
 }
 
 func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
@@ -222,6 +235,7 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 	}
 
 	failed := 0
+	who := "" // "<account>: " once the keys' account is known; runs overlap, so each line names its account
 	for i, m := range pacuModules {
 		args := []string{"-q", "--session", p.session, "--module-name", m.name, "--exec"}
 		label := m.name
@@ -249,29 +263,30 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 				out = named
 			}
 			p.emit(fmt.Sprintf("Pacu: keys confirmed for account %s; running %d read-only modules", account, len(pacuModules)-1), false)
+			who = account + ": "
 		}
 		if err != nil {
 			failed++
-			p.emit(fmt.Sprintf("Pacu %s failed: %v", label, err), true)
+			p.emit(fmt.Sprintf("Pacu %s%s failed: %v", who, label, err), true)
 			if ctx.Err() != nil {
 				return context.Cause(ctx)
 			}
 			continue
 		}
-		p.emit("Pacu "+label+" finished", false)
+		p.emit("Pacu "+who+label+" finished", false)
 	}
 
 	if _, err := run("data", "-q", "--session", p.session, "--data", "all"); err != nil {
-		p.emit("Pacu data export failed: "+err.Error(), true)
+		p.emit("Pacu "+who+"data export failed: "+err.Error(), true)
 	}
 	// Module results Pacu writes to disk (confirmed permissions, privesc scan).
 	downloads := filepath.Join(home, ".local", "share", "pacu", p.session, "downloads")
 	if _, err := os.Stat(downloads); err == nil {
 		if err := os.CopyFS(filepath.Join(out, "downloads"), os.DirFS(downloads)); err != nil {
-			p.emit("Pacu downloads could not be copied: "+err.Error(), true)
+			p.emit("Pacu "+who+"downloads could not be copied: "+err.Error(), true)
 		}
 	}
-	p.emit(fmt.Sprintf("Pacu run finished: %d of %d modules failed; output in %s", failed, len(pacuModules), out), failed > 0)
+	p.emit(fmt.Sprintf("Pacu %srun finished: %d of %d modules failed; output in %s", who, failed, len(pacuModules), out), failed > 0)
 	return nil
 }
 

@@ -288,9 +288,11 @@ export const api = {
     credentials?: TaskCredentialInput[];
     awsRoleAccounts?: string[];
     pacuRun?: { regions: string[]; accounts: string[] };
+    awsOrgManagement?: string;
   }) =>
     post<Task>("/tasks", {
       pacu_run: input.pacuRun ?? null, // the server runs the read-only Pacu modules itself, with no agent
+      aws_org_management: input.awsOrgManagement ?? "", // management account whose StackSet created the member roles
       aws_role_accounts: input.awsRoleAccounts ?? [], // the server assumes each account's assessment role and stores the temporary keys
       name: input.name ?? "",
       category_id: input.categoryId ?? null,
@@ -311,8 +313,18 @@ export const api = {
     get<{ enabled: boolean; error?: string; principal_arn?: string; role_name?: string; launch_url?: string }>(
       `/cloud/aws/access${account ? `?account=${encodeURIComponent(account)}&region=${encodeURIComponent(region ?? "")}` : ""}`,
     ),
-  verifyAwsAccess: (account: string) =>
-    post<{ ok: boolean; role_arn: string }>("/cloud/aws/access/verify", { account_id: account }),
+  verifyAwsAccess: (account: string, managementAccount?: string) =>
+    post<{ ok: boolean; role_arn: string }>("/cloud/aws/access/verify", {
+      account_id: account,
+      management_account: managementAccount ?? "",
+    }),
+  awsOrg: (managementAccount: string, region?: string) =>
+    post<{
+      management_account: string;
+      accounts: { id: string; name: string }[];
+      root_id: string;
+      launch_url: string;
+    }>("/cloud/aws/org", { management_account: managementAccount, region: region ?? "" }),
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),
