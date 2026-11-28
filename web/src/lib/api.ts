@@ -286,8 +286,10 @@ export const api = {
     coverageEnabled?: boolean;
     interceptRules?: AssetInterceptRuleInput[];
     credentials?: TaskCredentialInput[];
+    awsRoleAccounts?: string[];
   }) =>
     post<Task>("/tasks", {
+      aws_role_accounts: input.awsRoleAccounts ?? [], // the server assumes each account's assessment role and stores the temporary keys
       name: input.name ?? "",
       category_id: input.categoryId ?? null,
       description: input.description,
@@ -303,6 +305,12 @@ export const api = {
       intercept_rules: input.interceptRules ?? [], // task-level asset interception rules
       credentials: input.credentials ?? [], // test accounts declared at creation; an empty password = the agent generates and records it (#3)
     }),
+  awsAccess: (account?: string, region?: string) =>
+    get<{ enabled: boolean; error?: string; principal_arn?: string; role_name?: string; launch_url?: string }>(
+      `/cloud/aws/access${account ? `?account=${encodeURIComponent(account)}&region=${encodeURIComponent(region ?? "")}` : ""}`,
+    ),
+  verifyAwsAccess: (account: string) =>
+    post<{ ok: boolean; role_arn: string }>("/cloud/aws/access/verify", { account_id: account }),
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),

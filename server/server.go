@@ -910,6 +910,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	mux.HandleFunc("GET /api/settings/noise", s.noiseStatus) // current noise profile + per-host counters (no reset)
+	// One-click AWS role access for the Cloud Assessment page (aws_access.go).
+	mux.HandleFunc("GET /api/cloud/aws/access", s.awsAccessInfo)
+	mux.HandleFunc("POST /api/cloud/aws/access/verify", s.awsAccessVerify)
 	// Vulnerability IM push. Channels are "multi-instance + per-instance filter rules" resources, so they get their own group of
 	// REST endpoints instead of being stuffed into the flat /api/settings key-value store.
 	mux.HandleFunc("GET /api/notify/meta", s.notifyMeta)
@@ -1714,6 +1717,9 @@ type createTaskReq struct {
 	// Credentials: test accounts declared at creation (#3). An empty password means
 	// "agent generates": the agent registers that account and records it back.
 	Credentials []taskCredentialReq `json:"credentials,omitempty"`
+	// AWSRoleAccounts: AWS account IDs whose assessment role the server assumes at
+	// creation; each adds one temporary-key credential (see aws_access.go).
+	AWSRoleAccounts []string `json:"aws_role_accounts,omitempty"`
 }
 
 type taskCredentialReq struct {
@@ -1776,6 +1782,14 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid task-level intercept rules: "+err.Error())
 		return
 	}
+	// Assumed before the task row exists, so a role that is missing or does not
+	// trust this instance fails the request and leaves no task behind.
+	roleCreds, err := awsAssessment.taskCredentials(r.Context(), req.AWSRoleAccounts)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	req.Credentials = append(req.Credentials, roleCreds...)
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
 		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,

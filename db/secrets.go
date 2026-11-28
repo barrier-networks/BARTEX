@@ -138,6 +138,23 @@ func TrafficTraceKey() []byte {
 	return nil
 }
 
+// awsExternalIDDomain separates the key behind the AWS assessment role's
+// external IDs from the secret key it is derived from.
+const awsExternalIDDomain = "bartex-aws-external-id"
+
+var awsExternalIDKey atomic.Pointer[[]byte]
+
+// AWSExternalIDKey returns the instance sub-key that derives the external ID of
+// each customer's assessment role. Nil until InitSecrets ran. Changing the
+// secret key changes every external ID, so the customer roles stop trusting
+// this instance until their stacks are updated.
+func AWSExternalIDKey() []byte {
+	if k := awsExternalIDKey.Load(); k != nil {
+		return *k
+	}
+	return nil
+}
+
 func deriveSubKey(key []byte, domain string) []byte {
 	m := hmac.New(sha256.New, key)
 	m.Write([]byte(domain))
@@ -305,6 +322,8 @@ func (d *DB) InitSecrets(keyDir string) error {
 		activeSecretBox.Store(box)
 		sub := deriveSubKey(key, trafficTraceDomain)
 		trafficTraceKey.Store(&sub)
+		ext := deriveSubKey(key, awsExternalIDDomain)
+		awsExternalIDKey.Store(&ext)
 		return nil
 	})
 }

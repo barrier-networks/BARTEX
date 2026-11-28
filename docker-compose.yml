@@ -42,6 +42,10 @@ services:
       # disables it. Cost: about 154 bytes per tool result plus one system note.
       BARTEX_UNTRUSTED_BOUNDARY: ${BARTEX_UNTRUSTED_BOUNDARY:-}
       BARTEX_UPDATE_CHECK: ${BARTEX_UPDATE_CHECK:-}
+      # One-click AWS role access for Cloud Assessment (see .env.example); off unless all three are set.
+      BARTEX_AWS_ACCESS_KEY_ID: ${BARTEX_AWS_ACCESS_KEY_ID:-}
+      BARTEX_AWS_SECRET_ACCESS_KEY: ${BARTEX_AWS_SECRET_ACCESS_KEY:-}
+      BARTEX_AWS_ASSESSMENT_TEMPLATE_URL: ${BARTEX_AWS_ASSESSMENT_TEMPLATE_URL:-}
       # Noise profile for target requests: off (default) | quiet | balanced | aggressive.
       BARTEX_NOISE_PROFILE: ${BARTEX_NOISE_PROFILE:-}
       BARTEX_TARGET_USER_AGENT: ${BARTEX_TARGET_USER_AGENT:-}
