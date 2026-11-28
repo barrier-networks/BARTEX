@@ -173,7 +173,7 @@ RUN set -eux; \
 # skill for credentialed AWS enumeration (its *__enum* and iam__privesc_scan
 # --scan-only modules); exploitation/persistence/exfil modules run only under an
 # engagement that explicitly authorises them and the platform approval gate.
-ARG PACU_COMMIT=e597f23ecfb88b82f706c5f0cac9d4577c2af262
+ARG PACU_COMMIT=a7d0f0be3b829fd4fc336104993de7f6fe996396
 RUN set -eux; \
     python -m venv /opt/pacu; \
     /opt/pacu/bin/pip install --no-cache-dir "git+https://github.com/barrier-networks/pacu.git@${PACU_COMMIT}"; \

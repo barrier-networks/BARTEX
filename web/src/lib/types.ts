@@ -1425,6 +1425,16 @@ export interface AssetInterceptRuleInput {
 
 // Task credentials (#3): per-task test accounts. An empty password on a user-declared
 // entry means "agent generates": the agent registers that account and records it back.
+// Progress of a task's server-side Pacu run (GET /api/tasks/{id}/pacu).
+export type PacuRunProgress = {
+  started_at: string;
+  finished_at?: string | null;
+  credentials: number;
+  steps_per_account: number;
+  regions: string[];
+  accounts: { account: string; steps: number; failed: number; last_step: string; done: boolean }[];
+};
+
 export type TaskCredentialInput = {
   domain: string;
   username: string;

@@ -914,6 +914,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/cloud/aws/access", s.awsAccessInfo)
 	mux.HandleFunc("POST /api/cloud/aws/access/verify", s.awsAccessVerify)
 	mux.HandleFunc("POST /api/cloud/aws/org", s.awsOrgInfo)
+	mux.HandleFunc("GET /api/tasks/{id}/pacu", s.taskPacuProgress)
 	// Vulnerability IM push. Channels are "multi-instance + per-instance filter rules" resources, so they get their own group of
 	// REST endpoints instead of being stuffed into the flat /api/settings key-value store.
 	mux.HandleFunc("GET /api/notify/meta", s.notifyMeta)
@@ -1842,9 +1843,14 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	// Shared post-create flow (seed + seed intent + background goal decomposition + engine.Run), reusing the same launchTask as spawn_task.
 	// launchTask is async internally and never blocks the UI — goal decomposition visibly proceeds in the background.
-	s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
+	launch := func() {
+		s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
+	}
 	if req.PacuRun != nil {
-		s.startPacuRun(t, *req.PacuRun, pacuKeysFrom(req.Credentials))
+		// The agents are told to triage Pacu's output, so they start after the run.
+		s.startPacuRun(t, *req.PacuRun, pacuKeysFrom(req.Credentials), launch)
+	} else {
+		launch()
 	}
 	writeJSON(w, 201, taskDTO(t, s.resolvedTaskStatus(t)))
 }

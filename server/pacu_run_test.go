@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type pacuFake struct {
@@ -100,6 +101,9 @@ func TestPacuRunSequenceAndCleanup(t *testing.T) {
 		}
 	}
 	for home := range f.homes {
+		if strings.HasPrefix(home, p.dir) {
+			t.Errorf("Pacu home %s is inside the task directory, where agents read", home)
+		}
 		if _, err := os.Stat(home); !os.IsNotExist(err) {
 			t.Errorf("Pacu home %s, which holds the keys, was not removed", home)
 		}
@@ -209,5 +213,58 @@ func TestPacuRunAssessesEveryCredential(t *testing.T) {
 	}
 	if f.errors != 1 || !strings.Contains(strings.Join(f.events, "\n"), "333333333333, which is not in scope") {
 		t.Fatalf("only the out-of-scope credential may fail: %v", f.events)
+	}
+}
+
+// An account with no IAM users must still get its roles analysed, and the
+// users-only step must be skipped rather than fail.
+func TestPacuRunSkipsUserStepWithoutUsers(t *testing.T) {
+	f, p := newPacuFake(t)
+	f.output = func(args []string) (string, error) {
+		if moduleOf(args) == "iam__enum_users_roles_policies_groups" {
+			return "  0 Users Enumerated\n  26 Roles Enumerated", nil
+		}
+		return "ok", nil
+	}
+	p.all(context.Background(), testPacuKeys)
+	var ranRoles, ranUsers bool
+	for _, c := range f.calls {
+		joined := strings.Join(c, " ")
+		ranRoles = ranRoles || strings.Contains(joined, "--all-roles")
+		ranUsers = ranUsers || strings.Contains(joined, "--all-users")
+	}
+	if !ranRoles || ranUsers {
+		t.Fatalf("roles ran=%v, users ran=%v; want roles only", ranRoles, ranUsers)
+	}
+	if f.errors != 0 || !strings.Contains(strings.Join(f.events, "\n"), "no IAM users to analyse; roles are analysed separately") {
+		t.Fatalf("events = %v", f.events)
+	}
+}
+
+// Pacu exits 0 when a module gives up; the output decides.
+func TestPacuRunDetectsFailureInOutput(t *testing.T) {
+	f, p := newPacuFake(t)
+	f.output = func(args []string) (string, error) {
+		if moduleOf(args) == "rds__enum" {
+			return "[rds__enum] FAILURE\n  SUB-MODULE EXECUTION FAILED", nil
+		}
+		return "ok", nil
+	}
+	p.all(context.Background(), testPacuKeys)
+	if f.errors != 2 || !strings.Contains(f.events[len(f.events)-1], "run finished: 1 of ") {
+		t.Fatalf("a failure in the output must count: %v", f.events)
+	}
+
+	got, err := pacuProgress(p.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts := got["accounts"].([]pacuAccountProgress)
+	if len(accounts) != 1 || accounts[0].Account != "111111111111" || accounts[0].Failed != 1 || !accounts[0].Done ||
+		accounts[0].Steps != len(pacuModules)+2 || got["finished_at"].(*time.Time) == nil {
+		t.Fatalf("progress = %+v", got)
+	}
+	if _, err := pacuProgress(t.TempDir()); err == nil {
+		t.Fatal("a directory with no run must report none")
 	}
 }

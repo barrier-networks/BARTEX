@@ -2,13 +2,17 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,8 +29,9 @@ import (
 // The read-only Pacu assessment is a fixed sequence of modules, so it needs no
 // planner or worker: the server runs it once per AWS credential of the task and
 // writes the raw output under <data>/tasks/<id>/cloud-recon/pacu/<account>/.
-// It works with no LLM configured. When one is, the agents triage that output
-// instead of driving Pacu themselves.
+// It works with no LLM configured. The task's planner and workers start only
+// once the run has ended, so they triage complete output instead of driving
+// Pacu themselves or reading a directory that is still being filled.
 //
 // Only enumeration and analysis modules are listed here. Every prompt Pacu
 // raises is answered "n", so a module can neither install a dependency nor
@@ -46,7 +51,12 @@ const (
 type pacuModule struct {
 	name string
 	args func(regions []string) string
+	// needsUsers marks a step Pacu fails in an account that has no IAM users: it
+	// treats an empty user list as data it has not fetched yet.
+	needsUsers bool
 }
+
+func pacuRegions(r []string) string { return "--regions " + strings.Join(r, ",") }
 
 var pacuModules = []pacuModule{
 	// First, so a canary key is caught before any other call is made with it.
@@ -54,11 +64,51 @@ var pacuModules = []pacuModule{
 	{name: "aws__enum_account"},
 	{name: "iam__enum_users_roles_policies_groups"},
 	{name: "iam__enum_permissions"},
-	{name: "iam__enum_permissions", args: func([]string) string { return "--all-users --all-roles" }},
-	{name: "ec2__enum", args: func(r []string) string { return "--regions " + strings.Join(r, ",") }},
+	// Roles and users separately, so an account with no IAM users still gets its roles analysed.
+	{name: "iam__enum_permissions", args: func([]string) string { return "--all-roles" }},
+	{name: "iam__enum_permissions", args: func([]string) string { return "--all-users" }, needsUsers: true},
+	{name: "ec2__enum", args: pacuRegions},
+	{name: "rds__enum", args: pacuRegions},
+	{name: "ecs__enum", args: pacuRegions},
+	{name: "eks__enum", args: pacuRegions},
+	{name: "route53__enum"},
+	// Which of CloudTrail, GuardDuty, Config and the other detection services are on.
+	{name: "detection__enum_services"},
+	// Who is assigned which permission set in which account. The instance lives in one
+	// home region that may not be among the task's, so look everywhere. Only the
+	// management or a delegated administrator account has one; elsewhere it finds none.
+	{name: "identitycenter__enum", args: func([]string) string { return "--all-regions" }},
 	// --scan-only reports privilege-escalation paths and never exercises one.
 	{name: "iam__privesc_scan", args: func([]string) string { return "--scan-only" }},
 	{name: "iam__privesc_scan", args: func([]string) string { return "--offline --scan-only" }},
+}
+
+var pacuUsersRe = regexp.MustCompile(`(\d+) Users Enumerated`)
+
+// pacuFailure reports why a module's output means it failed. Pacu exits 0 when a
+// module gives up, so the exit status alone says nothing.
+func pacuFailure(out string) string {
+	for _, marker := range []string{"EXECUTION FAILED", "Pre-req module not run", "Traceback (most recent call last)"} {
+		if strings.Contains(out, marker) {
+			return "Pacu reported: " + marker
+		}
+	}
+	return ""
+}
+
+// pacuRunState is written to run.json in the run's directory. With the per-step
+// logs it is all the progress view needs, so progress survives a restart.
+type pacuRunState struct {
+	StartedAt   time.Time  `json:"started_at"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+	Credentials int        `json:"credentials"`
+	Modules     int        `json:"modules"`
+	Regions     []string   `json:"regions"`
+}
+
+func (p *pacuRunner) writeState(st pacuRunState) {
+	b, _ := json.Marshal(st)
+	_ = os.WriteFile(filepath.Join(p.dir, "run.json"), b, 0o600)
 }
 
 type pacuRunReq struct {
@@ -171,6 +221,13 @@ func (p *pacuRunner) all(ctx context.Context, keys []pacuKeys) {
 		p.emit("Pacu run could not start: "+err.Error(), true)
 		return
 	}
+	st := pacuRunState{StartedAt: time.Now().UTC(), Credentials: len(keys), Modules: len(pacuModules), Regions: p.req.Regions}
+	p.writeState(st)
+	defer func() {
+		now := time.Now().UTC()
+		st.FinishedAt = &now
+		p.writeState(st)
+	}()
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, pacuParallel)
 	for i, k := range keys {
@@ -192,7 +249,8 @@ func (p *pacuRunner) all(ctx context.Context, keys []pacuKeys) {
 }
 
 func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
-	home, err := os.MkdirTemp(p.dir, ".home-")
+	// Outside the task directory: agents read that directory, and this holds the keys.
+	home, err := os.MkdirTemp("", "bartex-pacu-")
 	if err != nil {
 		return err
 	}
@@ -219,8 +277,14 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 		step++
 		res, err := p.run(ctx, env, args...)
 		res = k.scrub(res)
+		if err == nil {
+			if why := pacuFailure(res); why != "" {
+				err = errors.New(why)
+			}
+		}
 		if err != nil {
-			res += "\n[bartex] " + err.Error() + "\n"
+			// pacuProgress counts this marker.
+			res += "\n[bartex] FAILED: " + err.Error() + "\n"
 		}
 		name := fmt.Sprintf("%02d-%s.log", step, strings.NewReplacer(" ", "_", "/", "_").Replace(label))
 		if werr := os.WriteFile(filepath.Join(out, name), []byte(res), 0o600); werr != nil {
@@ -235,8 +299,13 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 	}
 
 	failed := 0
-	who := "" // "<account>: " once the keys' account is known; runs overlap, so each line names its account
+	who := ""   // "<account>: " once the keys' account is known; runs overlap, so each line names its account
+	users := -1 // IAM users in the account, once enumerated
 	for i, m := range pacuModules {
+		if m.needsUsers && users == 0 {
+			p.emit("Pacu "+who+m.name+" "+m.args(p.req.Regions)+": no IAM users to analyse; roles are analysed separately", false)
+			continue
+		}
 		args := []string{"-q", "--session", p.session, "--module-name", m.name, "--exec"}
 		label := m.name
 		if m.args != nil {
@@ -265,6 +334,9 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 			p.emit(fmt.Sprintf("Pacu: keys confirmed for account %s; running %d read-only modules", account, len(pacuModules)-1), false)
 			who = account + ": "
 		}
+		if found := pacuUsersRe.FindStringSubmatch(res); found != nil && m.name == "iam__enum_users_roles_policies_groups" {
+			users, _ = strconv.Atoi(found[1])
+		}
 		if err != nil {
 			failed++
 			p.emit(fmt.Sprintf("Pacu %s%s failed: %v", who, label, err), true)
@@ -290,19 +362,22 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 	return nil
 }
 
-// startPacuRun runs the assessment in the background. It is called after the
-// task and its credentials are stored.
-func (s *Server) startPacuRun(t *Task, req pacuRunReq, keys []pacuKeys) {
+// startPacuRun runs the assessment in the background, then calls launch, which
+// starts the task's planner and workers. It is called after the task and its
+// credentials are stored. launch runs exactly once, also when the run is skipped.
+func (s *Server) startPacuRun(t *Task, req pacuRunReq, keys []pacuKeys, launch func()) {
 	emit := func(summary string, isErr bool) {
 		log.Printf("[pacu] task %s: %s", t.ID, summary)
 		s.engine.emitActivity(t, db.Activity{Worker: "pacu", Kind: "text", Summary: summary, IsError: isErr})
 	}
 	if len(keys) == 0 {
 		emit("Pacu run skipped: the task has no AWS credentials", true)
+		launch()
 		return
 	}
 	if _, err := exec.LookPath("pacu"); err != nil {
 		emit("Pacu run skipped: pacu is not installed on this instance", true)
+		launch()
 		return
 	}
 	p := &pacuRunner{
@@ -316,7 +391,75 @@ func (s *Server) startPacuRun(t *Task, req pacuRunReq, keys []pacuKeys) {
 	go func() {
 		ctx, cancel := context.WithTimeout(s.ctx, pacuRunTimeout)
 		defer cancel()
-		emit(fmt.Sprintf("Pacu run started for %d credential(s), regions %s", len(keys), strings.Join(req.Regions, ", ")), false)
+		// The agents start whatever happens to the run, a panic included.
+		defer launch()
+		emit(fmt.Sprintf("Pacu run started for %d credential(s), regions %s; the task's agents start when it ends",
+			len(keys), strings.Join(req.Regions, ", ")), false)
 		p.all(ctx, keys)
+		emit("Pacu run ended; starting the task's agents", false)
 	}()
+}
+
+type pacuAccountProgress struct {
+	Account  string `json:"account"` // "credential-N" until the keys' account is confirmed
+	Steps    int    `json:"steps"`
+	Failed   int    `json:"failed"`
+	LastStep string `json:"last_step"`
+	Done     bool   `json:"done"`
+}
+
+// pacuProgress reads a run's state from its directory: run.json plus one log per
+// finished step in each account's directory.
+func pacuProgress(dir string) (map[string]any, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if err != nil {
+		return nil, err
+	}
+	var st pacuRunState
+	if err := json.Unmarshal(b, &st); err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	accounts := []pacuAccountProgress{}
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		a := pacuAccountProgress{Account: e.Name()}
+		logs, _ := filepath.Glob(filepath.Join(dir, e.Name(), "[0-9][0-9]-*.log"))
+		slices.Sort(logs)
+		for _, l := range logs {
+			a.Steps++
+			a.LastStep = strings.TrimSuffix(filepath.Base(l)[3:], ".log")
+			if body, err := os.ReadFile(l); err == nil && strings.Contains(string(body), "[bartex] FAILED: ") {
+				a.Failed++
+			}
+		}
+		a.Done = a.LastStep == "data"
+		accounts = append(accounts, a)
+	}
+	return map[string]any{
+		"started_at": st.StartedAt, "finished_at": st.FinishedAt, "credentials": st.Credentials,
+		// session setup + the modules + the data export
+		"steps_per_account": st.Modules + 2, "regions": st.Regions, "accounts": accounts,
+	}, nil
+}
+
+// GET /api/tasks/{id}/pacu
+// Progress of the task's server-side Pacu run; 404 when it has none.
+func (s *Server) taskPacuProgress(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.m.Task(r.PathValue("id"))
+	if !ok {
+		writeErr(w, 404, "task not found")
+		return
+	}
+	out, err := pacuProgress(filepath.Join(s.m.dir, "tasks", t.ID, "cloud-recon", "pacu"))
+	if err != nil {
+		writeErr(w, 404, "this task has no server-side Pacu run")
+		return
+	}
+	writeJSON(w, 200, out)
 }
