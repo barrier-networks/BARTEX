@@ -1,0 +1,59 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Read-only BARTEX assessment role in every member account of an organization.
+  Launch it in the management account. Delete this stack to remove the roles.
+
+# The Cloud Assessment page fills every parameter through its Launch StackSet link.
+#
+# This is a service-managed StackSet, so the organization needs trusted access for
+# CloudFormation StackSets turned on. It creates the role from aws-assessment-role.yaml
+# in each member account under the given targets, and in accounts that join them later.
+# It never deploys to the management account itself, which keeps its own stack.
+Parameters:
+  TrustedPrincipalArn:
+    Type: String
+    Description: ARN of the IAM user that the BARTEX instance runs as.
+    AllowedPattern: ^arn:aws:iam::\d{12}:user/.+$
+  ExternalId:
+    Type: String
+    Description: External ID that BARTEX issued for this organization.
+    AllowedPattern: ^[0-9a-f]{32}$
+  OrganizationalUnitIds:
+    Type: CommaDelimitedList
+    Description: >-
+      Where to create the role. The organization root ID (r-xxxx) covers every member
+      account; replace it with OU IDs (ou-xxxx-yyyyyyyy) to cover only those.
+  RoleTemplateURL:
+    Type: String
+    Description: S3 URL of the per-account role template (aws-assessment-role.yaml).
+    AllowedPattern: ^https://.+$
+
+Resources:
+  AssessmentRoles:
+    Type: AWS::CloudFormation::StackSet
+    Properties:
+      StackSetName: bartex-assessment
+      Description: Read-only role for BARTEX cloud assessments.
+      PermissionModel: SERVICE_MANAGED
+      AutoDeployment:
+        Enabled: true
+        RetainStacksOnAccountRemoval: false
+      Capabilities:
+        - CAPABILITY_NAMED_IAM
+      # An account that already has the role from its own stack fails here and keeps
+      # working; it must not stop the roll-out to the others.
+      OperationPreferences:
+        FailureTolerancePercentage: 100
+        MaxConcurrentPercentage: 100
+      TemplateURL: !Ref RoleTemplateURL
+      Parameters:
+        - ParameterKey: TrustedPrincipalArn
+          ParameterValue: !Ref TrustedPrincipalArn
+        - ParameterKey: ExternalId
+          ParameterValue: !Ref ExternalId
+      StackInstancesGroup:
+        - DeploymentTargets:
+            OrganizationalUnitIds: !Ref OrganizationalUnitIds
+          # IAM is global: one region is enough.
+          Regions:
+            - !Ref AWS::Region

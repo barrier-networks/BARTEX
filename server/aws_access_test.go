@@ -16,7 +16,9 @@ import (
 type fakeSTS struct {
 	callerARN string
 	assumeErr error
-	assumed   []*sts.AssumeRoleInput
+	// refuse makes AssumeRole fail for these external IDs only.
+	refuse  map[string]bool
+	assumed []*sts.AssumeRoleInput
 }
 
 func (f *fakeSTS) GetCallerIdentity(context.Context, *sts.GetCallerIdentityInput, ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
@@ -27,6 +29,9 @@ func (f *fakeSTS) AssumeRole(_ context.Context, in *sts.AssumeRoleInput, _ ...fu
 	f.assumed = append(f.assumed, in)
 	if f.assumeErr != nil {
 		return nil, f.assumeErr
+	}
+	if f.refuse[aws.ToString(in.ExternalId)] {
+		return nil, errors.New("AccessDenied")
 	}
 	return &sts.AssumeRoleOutput{Credentials: &ststypes.Credentials{
 		AccessKeyId: aws.String("ASIA" + aws.ToString(in.RoleArn)[13:25]), SecretAccessKey: aws.String("secret"),
@@ -48,10 +53,10 @@ func TestAWSAccessDisabledWithoutConfig(t *testing.T) {
 	if a.enabled() {
 		t.Fatal("role access must be off without the BARTEX_AWS_* variables")
 	}
-	if creds, err := a.taskCredentials(context.Background(), nil); err != nil || creds != nil {
+	if creds, err := a.taskCredentials(context.Background(), nil, ""); err != nil || creds != nil {
 		t.Fatalf("no accounts: got %v, %v; want nothing and no error", creds, err)
 	}
-	if _, err := a.taskCredentials(context.Background(), []string{"111111111111"}); err == nil {
+	if _, err := a.taskCredentials(context.Background(), []string{"111111111111"}, ""); err == nil {
 		t.Fatal("accounts on an unconfigured instance must fail")
 	}
 }
@@ -99,7 +104,7 @@ func TestAWSAccessPrincipalMustBeIAMUser(t *testing.T) {
 func TestAWSAccessTaskCredentials(t *testing.T) {
 	f := &fakeSTS{}
 	a := testAWSAccess(f)
-	creds, err := a.taskCredentials(context.Background(), []string{"111111111111", " 222222222222 "})
+	creds, err := a.taskCredentials(context.Background(), []string{"111111111111", " 222222222222 "}, "")
 	if err != nil || len(creds) != 2 {
 		t.Fatalf("got %d credentials, %v", len(creds), err)
 	}
@@ -116,14 +121,70 @@ func TestAWSAccessTaskCredentials(t *testing.T) {
 	}
 
 	for _, bad := range [][]string{{"12345"}, {"111111111111", "111111111111"}, make([]string, maxAWSRoleAccounts+1)} {
-		if _, err := a.taskCredentials(context.Background(), bad); err == nil {
+		if _, err := a.taskCredentials(context.Background(), bad, ""); err == nil {
 			t.Errorf("accounts %v must be rejected", bad)
 		}
 	}
 
 	f.assumeErr = errors.New("AccessDenied")
-	if _, err := a.taskCredentials(context.Background(), []string{"111111111111"}); err == nil ||
+	if _, err := a.taskCredentials(context.Background(), []string{"111111111111"}, ""); err == nil ||
 		!strings.Contains(err.Error(), "arn:aws:iam::111111111111:role/BartexAssessment") {
 		t.Fatalf("a refused role must name the role: %v", err)
+	}
+}
+
+func TestAWSAccessOrgExternalID(t *testing.T) {
+	f := &fakeSTS{}
+	a := testAWSAccess(f)
+	const mgmt, member = "111111111111", "222222222222"
+	org := a.orgExternalID(mgmt)
+	if len(org) != 32 || org == a.externalID(mgmt) || org == a.orgExternalID(member) {
+		t.Fatalf("the organization ID must differ from the account's own and per organization: %q", org)
+	}
+
+	// A member's role is tried with the organization's ID first.
+	if _, err := a.taskCredentials(context.Background(), []string{member}, mgmt); err != nil {
+		t.Fatal(err)
+	}
+	if got := aws.ToString(f.assumed[0].ExternalId); got != org || len(f.assumed) != 1 {
+		t.Fatalf("member assumed with %q in %d calls, want the organization ID in one", got, len(f.assumed))
+	}
+
+	// A member that has its own stack falls back to its own ID.
+	f.assumed, f.refuse = nil, map[string]bool{org: true}
+	if _, err := a.taskCredentials(context.Background(), []string{member}, mgmt); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.assumed) != 2 || aws.ToString(f.assumed[1].ExternalId) != a.externalID(member) {
+		t.Fatalf("no fallback to the account's own ID: %d calls", len(f.assumed))
+	}
+
+	// The management account itself only ever uses its own ID.
+	f.assumed, f.refuse = nil, nil
+	if _, err := a.taskCredentials(context.Background(), []string{mgmt}, mgmt); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.assumed) != 1 || aws.ToString(f.assumed[0].ExternalId) != a.externalID(mgmt) {
+		t.Fatalf("management account assumed with the wrong ID")
+	}
+
+	if _, err := a.taskCredentials(context.Background(), []string{member}, "not-an-account"); err == nil {
+		t.Fatal("an invalid management account must be rejected")
+	}
+}
+
+func TestAWSAccessOrgLaunchURL(t *testing.T) {
+	a := testAWSAccess(&fakeSTS{})
+	principal := "arn:aws:iam::999999999999:user/bartex"
+	raw := a.orgLaunchURL(principal, "111111111111", "r-ab12", "eu-west-2")
+	_, frag, _ := strings.Cut(raw, "#/stacks/quickcreate?")
+	q, err := url.ParseQuery(frag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Get("templateURL") != "https://bucket.s3.amazonaws.com/aws-assessment-org.yaml" ||
+		q.Get("param_RoleTemplateURL") != a.templateURL || q.Get("param_OrganizationalUnitIds") != "r-ab12" ||
+		q.Get("param_ExternalId") != a.orgExternalID("111111111111") || q.Get("param_TrustedPrincipalArn") != principal {
+		t.Fatalf("query = %v", q)
 	}
 }

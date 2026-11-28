@@ -913,6 +913,7 @@ func (s *Server) Handler() http.Handler {
 	// One-click AWS role access for the Cloud Assessment page (aws_access.go).
 	mux.HandleFunc("GET /api/cloud/aws/access", s.awsAccessInfo)
 	mux.HandleFunc("POST /api/cloud/aws/access/verify", s.awsAccessVerify)
+	mux.HandleFunc("POST /api/cloud/aws/org", s.awsOrgInfo)
 	// Vulnerability IM push. Channels are "multi-instance + per-instance filter rules" resources, so they get their own group of
 	// REST endpoints instead of being stuffed into the flat /api/settings key-value store.
 	mux.HandleFunc("GET /api/notify/meta", s.notifyMeta)
@@ -1720,6 +1721,9 @@ type createTaskReq struct {
 	// AWSRoleAccounts: AWS account IDs whose assessment role the server assumes at
 	// creation; each adds one temporary-key credential (see aws_access.go).
 	AWSRoleAccounts []string `json:"aws_role_accounts,omitempty"`
+	// AWSOrgManagement: the organization's management account, when the member
+	// accounts got their role from its StackSet.
+	AWSOrgManagement string `json:"aws_org_management,omitempty"`
 	// PacuRun: run the read-only Pacu assessment on the server with the task's AWS
 	// credentials, no agent involved (see pacu_run.go).
 	PacuRun *pacuRunReq `json:"pacu_run,omitempty"`
@@ -1793,7 +1797,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	// Assumed before the task row exists, so a role that is missing or does not
 	// trust this instance fails the request and leaves no task behind.
-	roleCreds, err := awsAssessment.taskCredentials(r.Context(), req.AWSRoleAccounts)
+	roleCreds, err := awsAssessment.taskCredentials(r.Context(), req.AWSRoleAccounts, req.AWSOrgManagement)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return

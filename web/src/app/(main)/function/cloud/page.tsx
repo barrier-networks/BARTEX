@@ -62,6 +62,16 @@ export default function CloudAssessmentPage() {
   const [useRole, setUseRole] = React.useState(false);
   const [launchUrls, setLaunchUrls] = React.useState<Record<string, string>>({});
   const [verified, setVerified] = React.useState<Record<string, string>>({});
+  // Whole organization: accounts listed through the management account's role. Their roles
+  // come from a StackSet, so verify and launch pass the management account along.
+  const [orgMgmt, setOrgMgmt] = React.useState("");
+  const [org, setOrg] = React.useState<{
+    management: string;
+    accounts: { id: string; name: string }[];
+    launchUrl: string;
+  } | null>(null);
+  const [orgBusy, setOrgBusy] = React.useState(false);
+  const [orgError, setOrgError] = React.useState("");
 
   const validAccounts = parseList(accounts).filter((id) => /^\d{12}$/.test(id));
   const accountKey = validAccounts.join(",");
@@ -98,11 +108,32 @@ export default function CloudAssessmentPage() {
   async function verify(id: string) {
     setVerified((prev) => ({ ...prev, [id]: "checking" }));
     try {
-      await api.verifyAwsAccess(id);
+      await api.verifyAwsAccess(id, org?.management);
       setVerified((prev) => ({ ...prev, [id]: "ok" }));
     } catch (e) {
       setVerified((prev) => ({ ...prev, [id]: String(e) }));
     }
+  }
+
+  async function findOrg() {
+    setOrgBusy(true);
+    setOrgError("");
+    try {
+      const r = await api.awsOrg(orgMgmt.trim(), firstRegion);
+      setOrg({ management: r.management_account, accounts: r.accounts ?? [], launchUrl: r.launch_url });
+    } catch (e) {
+      setOrg(null);
+      setOrgError(String(e));
+    } finally {
+      setOrgBusy(false);
+    }
+  }
+
+  // The account list above stays the single source of scope; ticking an account edits it.
+  function toggleAccount(id: string, on: boolean) {
+    const ids = parseList(accounts).filter((x) => x !== id);
+    if (on) ids.push(id);
+    setAccounts(ids.join("\n"));
   }
 
   // Loaded up front so the copy buttons can write to the clipboard inside the click.
@@ -196,6 +227,7 @@ export default function CloudAssessmentPage() {
         goal: buildGoal(accountIds, regionList),
         credentials,
         awsRoleAccounts: viaRole ? accountIds : [],
+        awsOrgManagement: viaRole ? org?.management : undefined,
         pacuRun: credentialed && serverPacu ? { regions: regionList, accounts: accountIds } : undefined,
       });
       toast.success("Cloud assessment task created");
@@ -313,6 +345,65 @@ export default function CloudAssessmentPage() {
                 For each account: sign in to it in the AWS console, open Launch Stack and create the stack. It adds a
                 read-only role that only this BARTEX instance can assume. Delete the stack to remove the access.
               </p>
+              <div className="space-y-2 rounded-md border p-3">
+                <Label>Whole organization</Label>
+                <p className="text-xs text-muted-foreground">
+                  Create the role in the management account first: enter its ID in the scope above and use Launch Stack.
+                  Then find the organization's accounts here, launch the StackSet to add the role to every member
+                  account, and tick the accounts to assess (up to 50 per task).
+                </p>
+                <div className="flex gap-2">
+                  <Input
+                    className="font-mono text-xs"
+                    value={orgMgmt}
+                    onChange={(e) => setOrgMgmt(e.target.value)}
+                    placeholder="Management account ID"
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={orgBusy || !/^\d{12}$/.test(orgMgmt.trim())}
+                    onClick={() => void findOrg()}
+                  >
+                    {orgBusy ? "Finding…" : "Find accounts"}
+                  </Button>
+                </div>
+                {orgError ? <p className="break-words text-xs text-destructive">{orgError}</p> : null}
+                {org ? (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button asChild size="sm" variant="outline">
+                        <a href={org.launchUrl} target="_blank" rel="noreferrer">
+                          <ExternalLinkIcon /> Launch StackSet
+                        </a>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setAccounts(org.accounts.map((a) => a.id).join("\n"))}
+                      >
+                        All
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setAccounts("")}>
+                        None
+                      </Button>
+                      <span className="text-xs text-muted-foreground">{org.accounts.length} active accounts</span>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {org.accounts.map((a) => (
+                        <Label key={a.id} className="font-normal text-xs">
+                          <Checkbox
+                            checked={validAccounts.includes(a.id)}
+                            onCheckedChange={(on) => toggleAccount(a.id, on === true)}
+                          />
+                          <span className="font-mono">{a.id}</span>
+                          <span className="truncate text-muted-foreground">{a.name}</span>
+                        </Label>
+                      ))}
+                    </div>
+                  </>
+                ) : null}
+              </div>
               {validAccounts.length === 0 ? (
                 <p className="text-xs text-muted-foreground">Enter the in-scope account IDs above.</p>
               ) : null}

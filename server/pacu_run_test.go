@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
 type pacuFake struct {
+	mu      sync.Mutex
 	calls   [][]string
 	homes   map[string]bool
 	output  func(args []string) (string, error)
@@ -25,6 +27,8 @@ func newPacuFake(t *testing.T) (*pacuFake, *pacuRunner) {
 		session: "bartex-7",
 		req:     pacuRunReq{Regions: []string{"eu-west-2", "us-east-1"}, Accounts: []string{"111111111111"}},
 		run: func(_ context.Context, env []string, args ...string) (string, error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
 			f.calls = append(f.calls, args)
 			for _, kv := range env {
 				if home, ok := strings.CutPrefix(kv, "HOME="); ok {
@@ -45,6 +49,8 @@ func newPacuFake(t *testing.T) (*pacuFake, *pacuRunner) {
 		},
 		identify: func(context.Context, pacuKeys) (string, error) { return f.account, nil },
 		emit: func(summary string, isErr bool) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
 			f.events = append(f.events, summary)
 			if isErr {
 				f.errors++
@@ -157,7 +163,7 @@ func TestPacuRunContinuesPastAFailedModule(t *testing.T) {
 	if len(f.calls) != len(pacuModules)+2 {
 		t.Fatalf("a failed module must not stop the run: %d commands", len(f.calls))
 	}
-	if !strings.Contains(f.events[len(f.events)-1], "1 of ") {
+	if !strings.Contains(f.events[len(f.events)-1], "111111111111: run finished: 1 of ") {
 		t.Fatalf("the summary must count the failure: %q", f.events[len(f.events)-1])
 	}
 }
@@ -187,5 +193,21 @@ func TestPacuRunReqValidate(t *testing.T) {
 		if err := bad.validate(); err == nil {
 			t.Errorf("%+v must be rejected", bad)
 		}
+	}
+}
+
+func TestPacuRunAssessesEveryCredential(t *testing.T) {
+	f, p := newPacuFake(t)
+	p.req.Accounts = []string{"111111111111", "222222222222"}
+	p.identify = func(_ context.Context, k pacuKeys) (string, error) { return k.accessKeyID, nil }
+	keys := []pacuKeys{{accessKeyID: "111111111111", secret: "a"}, {accessKeyID: "222222222222", secret: "b"}, {accessKeyID: "333333333333", secret: "c"}}
+	p.all(context.Background(), keys)
+	for _, account := range p.req.Accounts {
+		if logs, _ := filepath.Glob(filepath.Join(p.dir, account, "*.log")); len(logs) != len(pacuModules)+2 {
+			t.Errorf("account %s has %d logs, want %d", account, len(logs), len(pacuModules)+2)
+		}
+	}
+	if f.errors != 1 || !strings.Contains(strings.Join(f.events, "\n"), "333333333333, which is not in scope") {
+		t.Fatalf("only the out-of-scope credential may fail: %v", f.events)
 	}
 }
