@@ -287,8 +287,10 @@ export const api = {
     interceptRules?: AssetInterceptRuleInput[];
     credentials?: TaskCredentialInput[];
     awsRoleAccounts?: string[];
+    pacuRun?: { regions: string[]; accounts: string[] };
   }) =>
     post<Task>("/tasks", {
+      pacu_run: input.pacuRun ?? null, // the server runs the read-only Pacu modules itself, with no agent
       aws_role_accounts: input.awsRoleAccounts ?? [], // the server assumes each account's assessment role and stores the temporary keys
       name: input.name ?? "",
       category_id: input.categoryId ?? null,

@@ -50,6 +50,7 @@ export default function CloudAssessmentPage() {
   const [accounts, setAccounts] = React.useState("");
   const [regions, setRegions] = React.useState<string[]>(["us-east-1"]);
   const [credentialed, setCredentialed] = React.useState(true);
+  const [serverPacu, setServerPacu] = React.useState(true);
   const [accessKeyId, setAccessKeyId] = React.useState("");
   const [secretKey, setSecretKey] = React.useState("");
   const [sessionToken, setSessionToken] = React.useState("");
@@ -136,7 +137,11 @@ export default function CloudAssessmentPage() {
       "",
       "1) External / anonymous: enumerate publicly exposed resources for the in-scope accounts (S3 buckets, public services, exposed endpoints) and confirm each exposure anonymously before reporting it.",
     ];
-    if (credentialed) {
+    if (credentialed && serverPacu) {
+      lines.push(
+        "2) Credentialed read: the server is already running Pacu's read-only enumeration and IAM privilege-escalation path analysis with this task's credentials (domain=aws), and writes the raw output to this task's cloud-recon/pacu directory. Do not run Pacu again. Triage that output, and add a CSPM-style posture review across IAM, network, logging, encryption and public-access settings for anything it does not cover.",
+      );
+    } else if (credentialed) {
       lines.push(
         "2) Credentialed read: using the scoped read-only keys in this task's credentials (domain=aws), run a CSPM-style posture review across IAM, network, logging, encryption and public-access settings, and drive Pacu headlessly for read-only enumeration (whoami / enum modules) and IAM privilege-escalation PATH ANALYSIS only (iam__privesc_scan — no changes).",
       );
@@ -191,6 +196,7 @@ export default function CloudAssessmentPage() {
         goal: buildGoal(accountIds, regionList),
         credentials,
         awsRoleAccounts: viaRole ? accountIds : [],
+        pacuRun: credentialed && serverPacu ? { regions: regionList, accounts: accountIds } : undefined,
       });
       toast.success("Cloud assessment task created");
       router.push(`/function/tasks/detail?id=${encodeURIComponent(task.id)}`);
@@ -280,6 +286,17 @@ export default function CloudAssessmentPage() {
             </div>
             <Switch checked={credentialed} onCheckedChange={setCredentialed} />
           </div>
+          {credentialed ? (
+            <div className="flex items-center justify-between rounded-md border p-3">
+              <div className="space-y-0.5">
+                <Label>Run Pacu on the server</Label>
+                <p className="text-xs text-muted-foreground">
+                  Runs the read-only Pacu modules directly, with no agent or LLM. Off = an agent drives Pacu.
+                </p>
+              </div>
+              <Switch checked={serverPacu} onCheckedChange={setServerPacu} />
+            </div>
+          ) : null}
           {credentialed && roleAccess ? (
             <div className="flex gap-2">
               <Button size="sm" variant={useRole ? "default" : "outline"} onClick={() => setUseRole(true)}>

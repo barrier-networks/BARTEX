@@ -42,7 +42,7 @@ const FINDING_STATUSES: FindingStatus[] = [
 ];
 
 function fmtTime(ts: string) {
-  return new Date(ts).toLocaleString("zh-CN");
+  return new Date(ts).toLocaleString("en-GB");
 }
 
 // FieldRow is one label/value line in the right-hand status panel.
