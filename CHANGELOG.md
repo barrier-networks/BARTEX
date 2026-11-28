@@ -40,6 +40,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- **Pacu run stalled in the Identity Center step**: `identitycenter__enum --all-regions` waited many minutes per account on a region whose endpoint did not answer. The Pacu fork pin moves to `a8ad42d`, where the region probe gives up after a 3-second connect timeout and a single attempt.
 - **Agents started before the Pacu run finished**: with the server-side Pacu run on, the task's planner and workers started at creation, read a Pacu output directory that held only the run marker and reported nothing to triage. They now start when the run ends, the goal says the run has finished and where its output is, and Pacu's temporary home, which holds the keys, is no longer inside the task directory.
 - **Pacu run in accounts with no IAM users**: `iam__enum_permissions --all-users --all-roles` failed in any account with no IAM users, because Pacu treats an empty user list as missing data, and the offline privilege-escalation scan then had nothing to read. Roles and users are now enumerated in separate steps and the users step is skipped when the account has none. Pacu exits 0 when a module gives up, so these failures were also reported as success; a step now fails when its output says so.
 - **Dates shown in Chinese**: 26 date and time formatters in the web UI were fixed to the `zh-CN` locale, so months, weekdays and AM/PM appeared in Chinese. They now use `en-GB`.
