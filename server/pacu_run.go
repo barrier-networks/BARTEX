@@ -73,6 +73,10 @@ var pacuModules = []pacuModule{
 	{name: "route53__enum"},
 	// Which of CloudTrail, GuardDuty, Config and the other detection services are on.
 	{name: "detection__enum_services"},
+	// Who is assigned which permission set in which account. The instance lives in one
+	// home region that may not be among the task's, so look everywhere. Only the
+	// management or a delegated administrator account has one; elsewhere it finds none.
+	{name: "identitycenter__enum", args: func([]string) string { return "--all-regions" }},
 	// --scan-only reports privilege-escalation paths and never exercises one.
 	{name: "iam__privesc_scan", args: func([]string) string { return "--scan-only" }},
 	{name: "iam__privesc_scan", args: func([]string) string { return "--offline --scan-only" }},
@@ -297,7 +301,7 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 	users := -1 // IAM users in the account, once enumerated
 	for i, m := range pacuModules {
 		if m.needsUsers && users == 0 {
-			p.emit("Pacu "+who+m.name+" "+m.args(p.req.Regions)+" skipped: the account has no IAM users", false)
+			p.emit("Pacu "+who+m.name+" "+m.args(p.req.Regions)+": no IAM users to analyse; roles are analysed separately", false)
 			continue
 		}
 		args := []string{"-q", "--session", p.session, "--module-name", m.name, "--exec"}

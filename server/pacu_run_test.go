@@ -233,7 +233,7 @@ func TestPacuRunSkipsUserStepWithoutUsers(t *testing.T) {
 	if !ranRoles || ranUsers {
 		t.Fatalf("roles ran=%v, users ran=%v; want roles only", ranRoles, ranUsers)
 	}
-	if f.errors != 0 || !strings.Contains(strings.Join(f.events, "\n"), "skipped: the account has no IAM users") {
+	if f.errors != 0 || !strings.Contains(strings.Join(f.events, "\n"), "no IAM users to analyse; roles are analysed separately") {
 		t.Fatalf("events = %v", f.events)
 	}
 }
