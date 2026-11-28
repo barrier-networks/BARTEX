@@ -1720,6 +1720,9 @@ type createTaskReq struct {
 	// AWSRoleAccounts: AWS account IDs whose assessment role the server assumes at
 	// creation; each adds one temporary-key credential (see aws_access.go).
 	AWSRoleAccounts []string `json:"aws_role_accounts,omitempty"`
+	// PacuRun: run the read-only Pacu assessment on the server with the task's AWS
+	// credentials, no agent involved (see pacu_run.go).
+	PacuRun *pacuRunReq `json:"pacu_run,omitempty"`
 }
 
 type taskCredentialReq struct {
@@ -1782,6 +1785,12 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid task-level intercept rules: "+err.Error())
 		return
 	}
+	if req.PacuRun != nil {
+		if err := req.PacuRun.validate(); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+	}
 	// Assumed before the task row exists, so a role that is missing or does not
 	// trust this instance fails the request and leaves no task behind.
 	roleCreds, err := awsAssessment.taskCredentials(r.Context(), req.AWSRoleAccounts)
@@ -1830,6 +1839,9 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	// Shared post-create flow (seed + seed intent + background goal decomposition + engine.Run), reusing the same launchTask as spawn_task.
 	// launchTask is async internally and never blocks the UI — goal decomposition visibly proceeds in the background.
 	s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
+	if req.PacuRun != nil {
+		s.startPacuRun(t, *req.PacuRun, pacuKeysFrom(req.Credentials))
+	}
 	writeJSON(w, 201, taskDTO(t, s.resolvedTaskStatus(t)))
 }
 
