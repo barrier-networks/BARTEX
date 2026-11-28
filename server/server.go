@@ -914,6 +914,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/cloud/aws/access", s.awsAccessInfo)
 	mux.HandleFunc("POST /api/cloud/aws/access/verify", s.awsAccessVerify)
 	mux.HandleFunc("POST /api/cloud/aws/org", s.awsOrgInfo)
+	mux.HandleFunc("GET /api/tasks/{id}/pacu", s.taskPacuProgress)
 	// Vulnerability IM push. Channels are "multi-instance + per-instance filter rules" resources, so they get their own group of
 	// REST endpoints instead of being stuffed into the flat /api/settings key-value store.
 	mux.HandleFunc("GET /api/notify/meta", s.notifyMeta)

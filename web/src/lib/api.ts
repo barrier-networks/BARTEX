@@ -71,6 +71,7 @@ import type {
   NotificationDelivery,
   NotificationFilter,
   NotificationMeta,
+  PacuRunProgress,
   PromptVar,
   PromptVersion,
   SessionTokenUsage,
@@ -330,6 +331,7 @@ export const api = {
   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),
   pinTask: (id: string, pinned: boolean) => patch<Task>(`/tasks/${id}`, { pinned }),
   createTaskCategory: (name: string) => post<TaskCategory>("/task-categories", { name }),
+  taskPacuRun: (id: string) => get<PacuRunProgress>(`/tasks/${id}/pacu`),
   taskCredentials: (id: string) => get<TaskCredential[]>(`/tasks/${id}/credentials`).then((r) => arr(r)),
   addTaskCredential: (id: string, input: TaskCredentialInput) =>
     post<TaskCredential>(`/tasks/${id}/credentials`, input),
