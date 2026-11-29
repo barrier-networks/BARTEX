@@ -17,6 +17,7 @@ import type {
   AssetInterceptRule,
   AssetInterceptRuleInput,
   Audit,
+  AzureTenantAccess,
   BatchCategoryItem,
   BatchControlItem,
   ChatAttachment,
@@ -288,10 +289,15 @@ export const api = {
     interceptRules?: AssetInterceptRuleInput[];
     credentials?: TaskCredentialInput[];
     awsRoleAccounts?: string[];
-    pacuRun?: { regions: string[]; accounts: string[] };
+    pacuRun?: { regions: string[]; accounts: string[]; prowler?: boolean };
+    azureRun?: { tenantId: string; subscriptions: string[] };
     awsOrgManagement?: string;
   }) =>
     post<Task>("/tasks", {
+      // the server runs Prowler and AzureHound itself, as this instance's application in the tenant
+      azure_run: input.azureRun
+        ? { tenant_id: input.azureRun.tenantId, subscriptions: input.azureRun.subscriptions }
+        : null,
       pacu_run: input.pacuRun ?? null, // the server runs the read-only Pacu modules itself, with no agent
       aws_org_management: input.awsOrgManagement ?? "", // management account whose StackSet created the member roles
       aws_role_accounts: input.awsRoleAccounts ?? [], // the server assumes each account's assessment role and stores the temporary keys
@@ -332,6 +338,12 @@ export const api = {
   pinTask: (id: string, pinned: boolean) => patch<Task>(`/tasks/${id}`, { pinned }),
   createTaskCategory: (name: string) => post<TaskCategory>("/task-categories", { name }),
   taskPacuRun: (id: string) => get<PacuRunProgress>(`/tasks/${id}/pacu`),
+  taskAzureRun: (id: string) => get<PacuRunProgress>(`/tasks/${id}/azure`),
+  azureAccess: (tenant?: string) =>
+    get<{ enabled: boolean; client_id?: string; consent_url?: string }>(
+      `/cloud/azure/access${tenant ? `?tenant=${encodeURIComponent(tenant)}` : ""}`,
+    ),
+  verifyAzureAccess: (tenant: string) => post<AzureTenantAccess>("/cloud/azure/access/verify", { tenant_id: tenant }),
   taskCredentials: (id: string) => get<TaskCredential[]>(`/tasks/${id}/credentials`).then((r) => arr(r)),
   addTaskCredential: (id: string, input: TaskCredentialInput) =>
     post<TaskCredential>(`/tasks/${id}/credentials`, input),

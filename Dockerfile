@@ -181,6 +181,42 @@ RUN set -eux; \
     pacu --version >/dev/null
 
 
+# Cloud posture and exposure tools for the cloud-recon skill and the server-side
+# cloud runs (server/pacu_run.go, server/azure_run.go). Each is pinned.
+#   prowler     posture checks for AWS and Azure (Apache-2.0), own venv
+#   aws         AWS CLI v1, for agents' read-only posture review, own venv
+#   cloud_enum  anonymous multi-cloud resource-name enumeration, pinned to a commit
+#   azurehound  Entra ID and Azure role-assignment collector (GPL-3.0), release
+#               binary verified against the checksum published with the release
+ARG PROWLER_VERSION=5.53.0
+ARG AWSCLI_VERSION=1.46.3
+ARG CLOUD_ENUM_COMMIT=21af4f9b0899bebb8f0b6dd4c0839eec33d2bb19
+ARG AZUREHOUND_VERSION=v3.1.3
+ARG AZUREHOUND_SHA256_AMD64=b814116a9850658ef36be54c3f8e2d1560a0560ca377052206defac064e5a68d
+ARG AZUREHOUND_SHA256_ARM64=e41b5fe366fc47e4e9fb3d0454177843f6d92fcea56b400af0a256e9bcc55afa
+RUN set -eux; \
+    python -m venv /opt/prowler; \
+    /opt/prowler/bin/pip install --no-cache-dir "prowler==${PROWLER_VERSION}"; \
+    ln -s /opt/prowler/bin/prowler /usr/local/bin/prowler; \
+    prowler --version >/dev/null; \
+    python -m venv /opt/awscli; \
+    /opt/awscli/bin/pip install --no-cache-dir "awscli==${AWSCLI_VERSION}"; \
+    ln -s /opt/awscli/bin/aws /usr/local/bin/aws; \
+    aws --version >/dev/null; \
+    python -m venv /opt/cloud_enum; \
+    /opt/cloud_enum/bin/pip install --no-cache-dir "git+https://github.com/initstring/cloud_enum.git@${CLOUD_ENUM_COMMIT}"; \
+    ln -s /opt/cloud_enum/bin/cloud_enum /usr/local/bin/cloud_enum; \
+    cloud_enum --help >/dev/null; \
+    arch="${TARGETARCH:-amd64}"; \
+    if [ "$arch" = "arm64" ]; then sum="${AZUREHOUND_SHA256_ARM64}"; else sum="${AZUREHOUND_SHA256_AMD64}"; fi; \
+    curl -fsSL -o /tmp/azurehound.zip "https://github.com/SpecterOps/AzureHound/releases/download/${AZUREHOUND_VERSION}/AzureHound_${AZUREHOUND_VERSION}_linux_${arch}.zip"; \
+    echo "${sum}  /tmp/azurehound.zip" | sha256sum -c -; \
+    python -c "import zipfile; z = zipfile.ZipFile('/tmp/azurehound.zip'); open('/usr/local/bin/azurehound', 'wb').write(z.read(next(n for n in z.namelist() if n.split('/')[-1] == 'azurehound')))"; \
+    chmod 0755 /usr/local/bin/azurehound; \
+    rm /tmp/azurehound.zip; \
+    azurehound --version >/dev/null
+
+
 # Preinstall Playwright MCP and CLI (globally) so no npx network download is needed at runtime.
 # @playwright/mcp: browser MCP runs directly via `npx @playwright/mcp` (installed globally, no -y/@latest needed).
 # @playwright/cli: provides playwright-cli, verified with --help right after install.

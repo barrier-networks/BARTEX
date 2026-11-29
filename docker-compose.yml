@@ -46,6 +46,9 @@ services:
       BARTEX_AWS_ACCESS_KEY_ID: ${BARTEX_AWS_ACCESS_KEY_ID:-}
       BARTEX_AWS_SECRET_ACCESS_KEY: ${BARTEX_AWS_SECRET_ACCESS_KEY:-}
       BARTEX_AWS_ASSESSMENT_TEMPLATE_URL: ${BARTEX_AWS_ASSESSMENT_TEMPLATE_URL:-}
+      # Azure access for Cloud Assessment (see .env.example); off unless both are set.
+      BARTEX_AZURE_CLIENT_ID: ${BARTEX_AZURE_CLIENT_ID:-}
+      BARTEX_AZURE_CLIENT_SECRET: ${BARTEX_AZURE_CLIENT_SECRET:-}
       # Noise profile for target requests: off (default) | quiet | balanced | aggressive.
       BARTEX_NOISE_PROFILE: ${BARTEX_NOISE_PROFILE:-}
       BARTEX_TARGET_USER_AGENT: ${BARTEX_TARGET_USER_AGENT:-}

@@ -104,6 +104,11 @@ type pacuRunState struct {
 	Credentials int        `json:"credentials"`
 	Modules     int        `json:"modules"`
 	Regions     []string   `json:"regions"`
+	// Steps is the number of logs a finished account has, and LastStep the name of
+	// the last one. A run written before these existed has session setup, the
+	// modules and the data export.
+	Steps    int    `json:"steps,omitempty"`
+	LastStep string `json:"last_step,omitempty"`
 }
 
 func (p *pacuRunner) writeState(st pacuRunState) {
@@ -114,6 +119,9 @@ func (p *pacuRunner) writeState(st pacuRunState) {
 type pacuRunReq struct {
 	Regions  []string `json:"regions"`
 	Accounts []string `json:"accounts"`
+	// Prowler also runs Prowler's AWS posture checks for each account, after Pacu's
+	// modules and with the same keys.
+	Prowler bool `json:"prowler,omitempty"`
 }
 
 func (r *pacuRunReq) validate() error {
@@ -166,10 +174,12 @@ func (k pacuKeys) scrub(s string) string {
 }
 
 type pacuRunner struct {
-	dir      string // <data>/tasks/<id>/cloud-recon/pacu
-	session  string
-	req      pacuRunReq
-	run      func(ctx context.Context, env []string, args ...string) (string, error)
+	dir     string // <data>/tasks/<id>/cloud-recon/pacu
+	session string
+	req     pacuRunReq
+	run     func(ctx context.Context, env []string, args ...string) (string, error)
+	// prowl runs Prowler; nil when the run has no Prowler step.
+	prowl    func(ctx context.Context, env []string, args ...string) (string, error)
 	identify func(ctx context.Context, k pacuKeys) (string, error)
 	emit     func(summary string, isErr bool)
 }
@@ -221,7 +231,11 @@ func (p *pacuRunner) all(ctx context.Context, keys []pacuKeys) {
 		p.emit("Pacu run could not start: "+err.Error(), true)
 		return
 	}
-	st := pacuRunState{StartedAt: time.Now().UTC(), Credentials: len(keys), Modules: len(pacuModules), Regions: p.req.Regions}
+	st := pacuRunState{StartedAt: time.Now().UTC(), Credentials: len(keys), Modules: len(pacuModules), Regions: p.req.Regions,
+		Steps: len(pacuModules) + 2, LastStep: "data"}
+	if p.prowl != nil {
+		st.Steps++
+	}
 	p.writeState(st)
 	defer func() {
 		now := time.Now().UTC()
@@ -273,9 +287,9 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 	env := pacuEnv(home)
 
 	step := 0
-	run := func(label string, args ...string) (string, error) {
+	runWith := func(tool func(context.Context, []string, ...string) (string, error), label string, args ...string) (string, error) {
 		step++
-		res, err := p.run(ctx, env, args...)
+		res, err := tool(ctx, env, args...)
 		res = k.scrub(res)
 		if err == nil {
 			if why := pacuFailure(res); why != "" {
@@ -292,6 +306,7 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 		}
 		return res, err
 	}
+	run := func(label string, args ...string) (string, error) { return runWith(p.run, label, args...) }
 
 	setup := append([]string{"-q", "--new-session", p.session, "--import-keys", pacuProfile, "--set-regions"}, p.req.Regions...)
 	if _, err := run("session", setup...); err != nil {
@@ -348,6 +363,19 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 		p.emit("Pacu "+who+label+" finished", false)
 	}
 
+	if p.prowl != nil {
+		// Its reports go beside the logs; the step's own log is its console output.
+		if _, err := runWith(p.prowl, "prowler", prowlerAWSArgs(p.req.Regions, filepath.Join(out, "prowler"))...); err != nil {
+			failed++
+			p.emit(fmt.Sprintf("Prowler %sfailed: %v", who, err), true)
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
+		} else {
+			p.emit("Prowler "+who+"finished", false)
+		}
+	}
+
 	if _, err := run("data", "-q", "--session", p.session, "--data", "all"); err != nil {
 		p.emit("Pacu "+who+"data export failed: "+err.Error(), true)
 	}
@@ -358,7 +386,11 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 			p.emit("Pacu "+who+"downloads could not be copied: "+err.Error(), true)
 		}
 	}
-	p.emit(fmt.Sprintf("Pacu %srun finished: %d of %d modules failed; output in %s", who, failed, len(pacuModules), out), failed > 0)
+	steps := len(pacuModules)
+	if p.prowl != nil {
+		steps++
+	}
+	p.emit(fmt.Sprintf("Pacu %srun finished: %d of %d steps failed; output in %s", who, failed, steps, out), failed > 0)
 	return nil
 }
 
@@ -387,6 +419,13 @@ func (s *Server) startPacuRun(t *Task, req pacuRunReq, keys []pacuKeys, launch f
 		run:      execPacu,
 		identify: stsAccount,
 		emit:     emit,
+	}
+	if req.Prowler {
+		if _, err := exec.LookPath("prowler"); err != nil {
+			emit("Prowler step skipped: prowler is not installed on this instance", true)
+		} else {
+			p.prowl = execProwler
+		}
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(s.ctx, pacuRunTimeout)
@@ -419,6 +458,9 @@ func pacuProgress(dir string) (map[string]any, error) {
 	if err := json.Unmarshal(b, &st); err != nil {
 		return nil, err
 	}
+	if st.Steps == 0 {
+		st.Steps, st.LastStep = st.Modules+2, "data"
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -438,13 +480,12 @@ func pacuProgress(dir string) (map[string]any, error) {
 				a.Failed++
 			}
 		}
-		a.Done = a.LastStep == "data"
+		a.Done = a.LastStep == st.LastStep
 		accounts = append(accounts, a)
 	}
 	return map[string]any{
 		"started_at": st.StartedAt, "finished_at": st.FinishedAt, "credentials": st.Credentials,
-		// session setup + the modules + the data export
-		"steps_per_account": st.Modules + 2, "regions": st.Regions, "accounts": accounts,
+		"steps_per_account": st.Steps, "regions": st.Regions, "accounts": accounts,
 	}, nil
 }
 

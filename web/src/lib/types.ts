@@ -1425,13 +1425,25 @@ export interface AssetInterceptRuleInput {
 
 // Task credentials (#3): per-task test accounts. An empty password on a user-declared
 // entry means "agent generates": the agent registers that account and records it back.
-// Progress of a task's server-side Pacu run (GET /api/tasks/{id}/pacu).
+// What this instance's application can see in a customer's Azure tenant
+// (POST /api/cloud/azure/access/verify).
+export type AzureTenantAccess = {
+  tenant_id: string;
+  tenant_name?: string;
+  principal_id?: string;
+  graph_error?: string;
+  subscriptions: { id: string; name: string; state: string }[];
+  role_commands?: string[];
+};
+
+// Progress of a task's server-side cloud run: Pacu (GET /api/tasks/{id}/pacu) or
+// Azure (GET /api/tasks/{id}/azure). "accounts" are AWS accounts or the Azure tenant.
 export type PacuRunProgress = {
   started_at: string;
   finished_at?: string | null;
   credentials: number;
   steps_per_account: number;
-  regions: string[];
+  regions?: string[] | null;
   accounts: { account: string; steps: number; failed: number; last_step: string; done: boolean }[];
 };
 

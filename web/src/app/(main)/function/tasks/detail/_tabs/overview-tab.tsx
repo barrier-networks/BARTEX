@@ -439,6 +439,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   return (
     <div className="flex flex-col gap-4">
       <PacuRunCard taskId={taskId} />
+      <PacuRunCard taskId={taskId} kind="azure" />
       {/* Original task description and goal (as filled in at creation), pinned at the top for reference. */}
       <Card>
         <CardHeader>

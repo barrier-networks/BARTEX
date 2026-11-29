@@ -8,23 +8,21 @@ import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import type { PacuRunProgress } from "@/lib/types";
 
-// PacuRunCard shows the task's server-side Pacu run: how many accounts are done and,
-// per account, the step it is on and how many steps failed. It renders nothing for a
-// task that has no such run, and stops polling once the run has finished.
-export function PacuRunCard({ taskId }: { taskId: string }) {
+// PacuRunCard shows one of the task's server-side cloud runs, Pacu for AWS or the Azure
+// run: how many accounts (or the tenant) are done and, for each, the step it is on and
+// how many steps failed. It renders nothing for a task that has no such run, and stops
+// polling once the run has finished.
+export function PacuRunCard({ taskId, kind = "pacu" }: { taskId: string; kind?: "pacu" | "azure" }) {
+  const azure = kind === "azure";
   const [run, setRun] = React.useState<PacuRunProgress | null>(null);
   const finished = Boolean(run?.finished_at);
 
   React.useEffect(() => {
     if (finished) return;
-    const load = () =>
-      api
-        .taskPacuRun(taskId)
-        .then(setRun)
-        .catch(() => undefined); // 404: no Pacu run for this task
+    const load = () => (azure ? api.taskAzureRun(taskId) : api.taskPacuRun(taskId)).then(setRun).catch(() => undefined); // 404: no such run for this task
     void load();
     return setVisibleInterval(load, 5000);
-  }, [taskId, finished]);
+  }, [taskId, finished, azure]);
 
   if (!run) return null;
 
@@ -39,11 +37,12 @@ export function PacuRunCard({ taskId }: { taskId: string }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Pacu run</CardTitle>
+        <CardTitle className="text-base">{azure ? "Azure run" : "Pacu run"}</CardTitle>
         <CardDescription>
-          {finished ? "Finished" : "Running"}: {done} of {run.credentials} accounts done
+          {finished ? "Finished" : "Running"}: {done} of {run.credentials} {azure ? "tenants" : "accounts"} done
           {failed > 0 ? `, ${failed} failed steps` : ""}
-          {stopped > 0 ? `, ${stopped} stopped early` : ""}. Output is in the task's cloud-recon/pacu folder.
+          {stopped > 0 ? `, ${stopped} stopped early` : ""}. Output is in the task's cloud-recon/
+          {kind} folder.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">

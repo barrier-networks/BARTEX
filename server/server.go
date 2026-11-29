@@ -915,6 +915,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/cloud/aws/access/verify", s.awsAccessVerify)
 	mux.HandleFunc("POST /api/cloud/aws/org", s.awsOrgInfo)
 	mux.HandleFunc("GET /api/tasks/{id}/pacu", s.taskPacuProgress)
+	mux.HandleFunc("GET /api/cloud/azure/access", s.azureAccessInfo)
+	mux.HandleFunc("POST /api/cloud/azure/access/verify", s.azureAccessVerify)
+	mux.HandleFunc("GET /api/tasks/{id}/azure", s.taskAzureProgress)
 	// Vulnerability IM push. Channels are "multi-instance + per-instance filter rules" resources, so they get their own group of
 	// REST endpoints instead of being stuffed into the flat /api/settings key-value store.
 	mux.HandleFunc("GET /api/notify/meta", s.notifyMeta)
@@ -1728,6 +1731,9 @@ type createTaskReq struct {
 	// PacuRun: run the read-only Pacu assessment on the server with the task's AWS
 	// credentials, no agent involved (see pacu_run.go).
 	PacuRun *pacuRunReq `json:"pacu_run,omitempty"`
+	// AzureRun: run the read-only Azure assessment on the server as this instance's
+	// application in the customer tenant, no agent involved (see azure_run.go).
+	AzureRun *azureRunReq `json:"azure_run,omitempty"`
 }
 
 type taskCredentialReq struct {
@@ -1796,6 +1802,17 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.AzureRun != nil {
+		if err := req.AzureRun.validate(); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		// Checked before the task row exists, like the AWS roles below.
+		if err := azureAssessment.checkRun(r.Context(), *req.AzureRun); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+	}
 	// Assumed before the task row exists, so a role that is missing or does not
 	// trust this instance fails the request and leaves no task behind.
 	roleCreds, err := awsAssessment.taskCredentials(r.Context(), req.AWSRoleAccounts, req.AWSOrgManagement)
@@ -1846,11 +1863,16 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	launch := func() {
 		s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
 	}
+	// The agents are told to triage the server-side runs' output, so they start
+	// after them. With both, the Azure run follows the Pacu run.
+	start := launch
+	if req.AzureRun != nil {
+		start = func() { s.startAzureRun(t, *req.AzureRun, launch) }
+	}
 	if req.PacuRun != nil {
-		// The agents are told to triage Pacu's output, so they start after the run.
-		s.startPacuRun(t, *req.PacuRun, pacuKeysFrom(req.Credentials), launch)
+		s.startPacuRun(t, *req.PacuRun, pacuKeysFrom(req.Credentials), start)
 	} else {
-		launch()
+		start()
 	}
 	writeJSON(w, 201, taskDTO(t, s.resolvedTaskStatus(t)))
 }

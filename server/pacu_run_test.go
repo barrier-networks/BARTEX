@@ -268,3 +268,43 @@ func TestPacuRunDetectsFailureInOutput(t *testing.T) {
 		t.Fatal("a directory with no run must report none")
 	}
 }
+
+// With Prowler on, it runs once per account after Pacu's modules and before the
+// data export, from the same profile, and counts as a step.
+func TestPacuRunAddsProwlerStep(t *testing.T) {
+	f, p := newPacuFake(t)
+	var prowled [][]string
+	p.prowl = func(_ context.Context, env []string, args ...string) (string, error) {
+		prowled = append(prowled, args)
+		if !strings.Contains(strings.Join(env, "\n"), "AWS_SHARED_CREDENTIALS_FILE=") {
+			t.Errorf("Prowler must read the run's own profile")
+		}
+		return "report key s3cr3t-value", nil
+	}
+	p.all(context.Background(), testPacuKeys)
+
+	out := filepath.Join(p.dir, "111111111111")
+	want := "aws --profile bartex --region eu-west-2 us-east-1 --output-formats json-ocsf csv html --output-directory " +
+		filepath.Join(out, "prowler") + " --ignore-exit-code-3 --no-banner"
+	if len(prowled) != 1 || strings.Join(prowled[0], " ") != want {
+		t.Fatalf("prowler calls = %v", prowled)
+	}
+	b, err := os.ReadFile(filepath.Join(out, "17-prowler.log"))
+	if err != nil || strings.Contains(string(b), "s3cr3t-value") {
+		t.Fatalf("prowler log: %v %s", err, b)
+	}
+	if _, err := os.Stat(filepath.Join(out, "18-data.log")); err != nil {
+		t.Fatalf("the data export must stay last: %v", err)
+	}
+	got, err := pacuProgress(p.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts := got["accounts"].([]pacuAccountProgress)
+	if got["steps_per_account"].(int) != len(pacuModules)+3 || !accounts[0].Done || accounts[0].Steps != len(pacuModules)+3 {
+		t.Fatalf("progress = %+v", got)
+	}
+	if f.errors != 0 {
+		t.Fatalf("events = %v", f.events)
+	}
+}
