@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { CloudIcon, ExternalLinkIcon, KeyRoundIcon, ShieldCheckIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { AzureAssessment } from "@/components/azure-assessment";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,7 +19,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import type { TaskCredentialInput } from "@/lib/types";
 
-// The Cloud Assessment launcher creates a read-only AWS assessment task, wired to
+// The Cloud Assessment page launches a read-only assessment of AWS or of Azure
+// (components/azure-assessment.tsx). The rest of this file is the AWS launcher.
+//
+// The AWS launcher creates a read-only AWS assessment task, wired to
 // the cloud-recon skill and Pacu (headless, read-only). Scoped keys are stored as
 // a task credential (sealed at rest); account IDs and regions go into the goal so
 // the agent enumerates only within the named scope.
@@ -51,6 +55,8 @@ export default function CloudAssessmentPage() {
   const [regions, setRegions] = React.useState<string[]>(["us-east-1"]);
   const [credentialed, setCredentialed] = React.useState(true);
   const [serverPacu, setServerPacu] = React.useState(true);
+  const [serverProwler, setServerProwler] = React.useState(true);
+  const [provider, setProvider] = React.useState<"aws" | "azure">("aws");
   const [accessKeyId, setAccessKeyId] = React.useState("");
   const [secretKey, setSecretKey] = React.useState("");
   const [sessionToken, setSessionToken] = React.useState("");
@@ -168,7 +174,11 @@ export default function CloudAssessmentPage() {
       "",
       "1) External / anonymous: enumerate publicly exposed resources for the in-scope accounts (S3 buckets, public services, exposed endpoints) and confirm each exposure anonymously before reporting it.",
     ];
-    if (credentialed && serverPacu) {
+    if (credentialed && serverPacu && serverProwler) {
+      lines.push(
+        "2) Credentialed read: before this task's agents started, the server ran Pacu's read-only enumeration and IAM privilege-escalation path analysis, and then Prowler's posture checks, with this task's credentials (domain=aws). The run has finished. Its output is in the task directory under cloud-recon/pacu (../cloud-recon/pacu from an intent's working directory), one folder per account ID: one log per step, and Prowler's findings (json-ocsf, csv, html) in the prowler folder. Do not run Pacu or Prowler again. Triage that output: confirm and rank Prowler's failed checks, and review by hand only what neither tool covers.",
+      );
+    } else if (credentialed && serverPacu) {
       lines.push(
         "2) Credentialed read: before this task's agents started, the server ran Pacu's read-only enumeration and IAM privilege-escalation path analysis with this task's credentials (domain=aws). The run has finished. Its raw output is in the task directory under cloud-recon/pacu (../cloud-recon/pacu from an intent's working directory), one folder per account ID, one log per step. Do not run Pacu again. Triage that output, and add a CSPM-style posture review across IAM, network, logging, encryption and public-access settings for anything it does not cover.",
       );
@@ -228,7 +238,10 @@ export default function CloudAssessmentPage() {
         credentials,
         awsRoleAccounts: viaRole ? accountIds : [],
         awsOrgManagement: viaRole ? org?.management : undefined,
-        pacuRun: credentialed && serverPacu ? { regions: regionList, accounts: accountIds } : undefined,
+        pacuRun:
+          credentialed && serverPacu
+            ? { regions: regionList, accounts: accountIds, prowler: serverProwler }
+            : undefined,
       });
       toast.success("Cloud assessment task created");
       router.push(`/function/tasks/detail?id=${encodeURIComponent(task.id)}`);
@@ -239,18 +252,41 @@ export default function CloudAssessmentPage() {
     }
   }
 
-  return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 p-4">
+  const header = (
+    <>
       <div>
         <h1 className="flex items-center gap-2 text-xl font-semibold">
           <CloudIcon className="size-5" /> Cloud Assessment
         </h1>
         <p className="text-sm text-muted-foreground">
-          Launch an authorized, read-only AWS assessment. External exposure is enumerated anonymously; with scoped
-          read-only keys it adds a credentialed posture review and headless Pacu (read-only enumeration + IAM
-          privilege-escalation path analysis). Keys are stored as a sealed task credential.
+          Launch an authorized, read-only assessment of AWS or Azure. External exposure is enumerated anonymously; with
+          read-only access the server also runs the posture and privilege-path tools itself, and the task's agents
+          triage what they find.
         </p>
       </div>
+      <div className="flex gap-2">
+        <Button size="sm" variant={provider === "aws" ? "default" : "outline"} onClick={() => setProvider("aws")}>
+          AWS
+        </Button>
+        <Button size="sm" variant={provider === "azure" ? "default" : "outline"} onClick={() => setProvider("azure")}>
+          Azure
+        </Button>
+      </div>
+    </>
+  );
+
+  if (provider === "azure") {
+    return (
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 p-4">
+        {header}
+        <AzureAssessment />
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 p-4">
+      {header}
 
       <Card>
         <CardHeader>
@@ -327,6 +363,17 @@ export default function CloudAssessmentPage() {
                 </p>
               </div>
               <Switch checked={serverPacu} onCheckedChange={setServerPacu} />
+            </div>
+          ) : null}
+          {credentialed && serverPacu ? (
+            <div className="flex items-center justify-between rounded-md border p-3">
+              <div className="space-y-0.5">
+                <Label>Run Prowler on the server</Label>
+                <p className="text-xs text-muted-foreground">
+                  Adds Prowler's posture checks for each account after Pacu. It can add an hour or more per account.
+                </p>
+              </div>
+              <Switch checked={serverProwler} onCheckedChange={setServerProwler} />
             </div>
           ) : null}
           {credentialed && roleAccess ? (

@@ -63,6 +63,8 @@ Record every confirmed-anonymous access with the exact command and response. Res
 
 ### Phase 2 — Credentialed read-only posture scan
 
+**Server-side runs.** A task created from the Cloud Assessment page usually has this phase's tools already run by the server before any agent starts. When the goal says so, do not run them again: read the output under `../cloud-recon/pacu/<account>/` (Pacu logs, and Prowler findings in `prowler/`) or `../cloud-recon/azure/<tenant>/` (Prowler findings in `prowler/`, the directory graph in `azurehound.json`), and triage it. Start from Prowler's `*.ocsf.json` and filter to failed checks of high and critical severity with `jq`; the files are large, so never read one whole. An Azure task has no credentials for you to use.
+
 Only with operator-supplied scoped keys and only against the authorized account. Run a CSPM tool in read-only mode and let it enumerate posture across services. Per-provider command lines and the check taxonomy are in [reference.md](reference.md).
 
 - **Prowler** (broad, provider-native, read-only by default): `prowler aws`, `prowler azure`, `prowler gcp`, with `-M json-ocsf,html` output into the work dir, optionally `--severity high critical` to triage first. Scope with `-f <region>` / `--region` and account/subscription/project filters.
@@ -94,12 +96,13 @@ The CSPM tool produces *candidates*. Each is a lead, not a proof; Phase 3 confir
 | Tool | Use | Notes |
 |---|---|---|
 | aws CLI | AWS enumeration, `sts get-caller-identity`, `s3 ls --no-sign-request` | preinstalled & proxy-configured; read-only verbs only |
-| az CLI | Azure enumeration, `account show`, resource listing | verify in image; read-only verbs only |
+| az CLI | Azure enumeration, `account show`, resource listing | not in the image; a Cloud Assessment task has no Azure credentials, the server runs the Azure tools itself |
 | gcloud / gsutil / bq | GCP enumeration, `auth list`, `storage ls` | preinstalled & proxy-configured; read-only verbs only |
-| Prowler | credentialed CSPM posture scan (AWS/Azure/GCP) | pip/container; read-only by default — never remediation flags |
-| ScoutSuite | multi-cloud read-only posture report | pip/container; verify before use |
+| Prowler | credentialed CSPM posture scan (AWS/Azure/GCP) | installed in the image; read-only by default — never remediation flags |
+| AzureHound | Entra ID and Azure role-assignment collection (`azurehound list`) | installed in the image; the server runs it for Cloud Assessment tasks |
+| ScoutSuite | multi-cloud read-only posture report | not in the image; use Prowler |
 | Pacu (`barrier-networks/pacu`) | AWS credentialed assessment framework — headless `*__enum*` + `iam__privesc_scan` (read-only path analysis) | Barrier Networks fork, installed in the image; enumeration/scan modules only under this skill |
-| cloud_enum | anonymous cross-provider bucket/resource name enumeration | verify in image; feed in-scope keywords only |
+| cloud_enum | anonymous cross-provider bucket/resource name enumeration | installed in the image; feed in-scope keywords only |
 | nuclei | cloud-exposure templates against in-scope hosts | shared with external-infra; within the impact budget |
 | curl + jq | manual bucket/endpoint probing and JSON triage | always available |
 
