@@ -54,7 +54,20 @@ type pacuModule struct {
 	// needsUsers marks a step Pacu fails in an account that has no IAM users: it
 	// treats an empty user list as data it has not fetched yet.
 	needsUsers bool
+	// area is the assessment area the step belongs to (checkIdentity or
+	// checkResources). Empty means it always runs: the run depends on it.
+	area string
 }
+
+// The areas an AWS run can cover. A request that names none gets all of them.
+const (
+	checkIdentity   = "identity"   // who can do what: IAM, Identity Center, privilege paths, access from outside the account
+	checkResources  = "resources"  // what is running and reachable: workloads, endpoints, secrets left in configuration
+	checkPosture    = "posture"    // configuration against the benchmarks: Prowler
+	checkKubernetes = "kubernetes" // inside each EKS cluster
+)
+
+var awsChecks = []string{checkIdentity, checkResources, checkPosture, checkKubernetes}
 
 func pacuRegions(r []string) string { return "--regions " + strings.Join(r, ",") }
 
@@ -62,25 +75,25 @@ var pacuModules = []pacuModule{
 	// First, so a canary key is caught before any other call is made with it.
 	{name: "iam__detect_honeytokens"},
 	{name: "aws__enum_account"},
-	{name: "iam__enum_users_roles_policies_groups"},
-	{name: "iam__enum_permissions"},
+	{name: "iam__enum_users_roles_policies_groups", area: checkIdentity},
+	{name: "iam__enum_permissions", area: checkIdentity},
 	// Roles and users separately, so an account with no IAM users still gets its roles analysed.
-	{name: "iam__enum_permissions", args: func([]string) string { return "--all-roles" }},
-	{name: "iam__enum_permissions", args: func([]string) string { return "--all-users" }, needsUsers: true},
-	{name: "ec2__enum", args: pacuRegions},
-	{name: "rds__enum", args: pacuRegions},
-	{name: "ecs__enum", args: pacuRegions},
-	{name: "eks__enum", args: pacuRegions},
-	{name: "route53__enum"},
+	{name: "iam__enum_permissions", args: func([]string) string { return "--all-roles" }, area: checkIdentity},
+	{name: "iam__enum_permissions", args: func([]string) string { return "--all-users" }, needsUsers: true, area: checkIdentity},
+	{name: "ec2__enum", args: pacuRegions, area: checkResources},
+	{name: "rds__enum", args: pacuRegions, area: checkResources},
+	{name: "ecs__enum", args: pacuRegions, area: checkResources},
+	{name: "eks__enum", args: pacuRegions, area: checkResources},
+	{name: "route53__enum", area: checkResources},
 	// Which of CloudTrail, GuardDuty, Config and the other detection services are on.
-	{name: "detection__enum_services"},
+	{name: "detection__enum_services", area: checkResources},
 	// Who is assigned which permission set in which account. The instance lives in one
 	// home region that may not be among the task's, so look everywhere. Only the
 	// management or a delegated administrator account has one; elsewhere it finds none.
-	{name: "identitycenter__enum", args: func([]string) string { return "--all-regions" }},
+	{name: "identitycenter__enum", args: func([]string) string { return "--all-regions" }, area: checkIdentity},
 	// --scan-only reports privilege-escalation paths and never exercises one.
-	{name: "iam__privesc_scan", args: func([]string) string { return "--scan-only" }},
-	{name: "iam__privesc_scan", args: func([]string) string { return "--offline --scan-only" }},
+	{name: "iam__privesc_scan", args: func([]string) string { return "--scan-only" }, area: checkIdentity},
+	{name: "iam__privesc_scan", args: func([]string) string { return "--offline --scan-only" }, area: checkIdentity},
 }
 
 var pacuUsersRe = regexp.MustCompile(`(\d+) Users Enumerated`)
@@ -119,9 +132,23 @@ func (p *pacuRunner) writeState(st pacuRunState) {
 type pacuRunReq struct {
 	Regions  []string `json:"regions"`
 	Accounts []string `json:"accounts"`
-	// Prowler also runs Prowler's AWS posture checks for each account, after Pacu's
-	// modules and with the same keys.
-	Prowler bool `json:"prowler,omitempty"`
+	// Checks names the areas to assess (awsChecks). Empty means all of them.
+	Checks []string `json:"checks,omitempty"`
+}
+
+func (r *pacuRunReq) has(check string) bool {
+	return len(r.Checks) == 0 || slices.Contains(r.Checks, check)
+}
+
+// modules are the Pacu steps the request's areas call for.
+func (r *pacuRunReq) modules() []pacuModule {
+	var out []pacuModule
+	for _, m := range pacuModules {
+		if m.area == "" || r.has(m.area) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func (r *pacuRunReq) validate() error {
@@ -131,6 +158,11 @@ func (r *pacuRunReq) validate() error {
 	for _, region := range r.Regions {
 		if !awsRegionRe.MatchString(region) {
 			return fmt.Errorf("pacu_run: invalid region %q", region)
+		}
+	}
+	for _, check := range r.Checks {
+		if !slices.Contains(awsChecks, check) {
+			return fmt.Errorf("pacu_run: unknown check %q", check)
 		}
 	}
 	if len(r.Accounts) == 0 {
@@ -178,10 +210,20 @@ type pacuRunner struct {
 	session string
 	req     pacuRunReq
 	run     func(ctx context.Context, env []string, args ...string) (string, error)
-	// prowl runs Prowler; nil when the run has no Prowler step.
-	prowl    func(ctx context.Context, env []string, args ...string) (string, error)
+	// modules are the Pacu steps to run; nil means the request's (req.modules).
+	modules []pacuModule
+	// after are the other tools, run once per account after Pacu's modules.
+	after    []awsStep
 	identify func(ctx context.Context, k pacuKeys) (string, error)
 	emit     func(summary string, isErr bool)
+}
+
+// awsStep is a tool other than Pacu that runs with the account's keys. args gets
+// the account's output directory.
+type awsStep struct {
+	name string
+	tool func(ctx context.Context, env []string, args ...string) (string, error)
+	args func(out string, regions []string) []string
 }
 
 func execPacu(ctx context.Context, env []string, args ...string) (string, error) {
@@ -231,11 +273,11 @@ func (p *pacuRunner) all(ctx context.Context, keys []pacuKeys) {
 		p.emit("Pacu run could not start: "+err.Error(), true)
 		return
 	}
-	st := pacuRunState{StartedAt: time.Now().UTC(), Credentials: len(keys), Modules: len(pacuModules), Regions: p.req.Regions,
-		Steps: len(pacuModules) + 2, LastStep: "data"}
-	if p.prowl != nil {
-		st.Steps++
+	if p.modules == nil {
+		p.modules = p.req.modules()
 	}
+	st := pacuRunState{StartedAt: time.Now().UTC(), Credentials: len(keys), Modules: len(p.modules), Regions: p.req.Regions,
+		Steps: len(p.modules) + len(p.after) + 2, LastStep: "data"}
 	p.writeState(st)
 	defer func() {
 		now := time.Now().UTC()
@@ -316,7 +358,7 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 	failed := 0
 	who := ""   // "<account>: " once the keys' account is known; runs overlap, so each line names its account
 	users := -1 // IAM users in the account, once enumerated
-	for i, m := range pacuModules {
+	for i, m := range p.modules {
 		if m.needsUsers && users == 0 {
 			p.emit("Pacu "+who+m.name+" "+m.args(p.req.Regions)+": no IAM users to analyse; roles are analysed separately", false)
 			continue
@@ -346,7 +388,7 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 			if rerr := os.Rename(out, named); rerr == nil {
 				out = named
 			}
-			p.emit(fmt.Sprintf("Pacu: keys confirmed for account %s; running %d read-only modules", account, len(pacuModules)-1), false)
+			p.emit(fmt.Sprintf("Pacu: keys confirmed for account %s; running %d read-only modules", account, len(p.modules)-1), false)
 			who = account + ": "
 		}
 		if found := pacuUsersRe.FindStringSubmatch(res); found != nil && m.name == "iam__enum_users_roles_policies_groups" {
@@ -363,17 +405,17 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 		p.emit("Pacu "+who+label+" finished", false)
 	}
 
-	if p.prowl != nil {
-		// Its reports go beside the logs; the step's own log is its console output.
-		if _, err := runWith(p.prowl, "prowler", prowlerAWSArgs(p.req.Regions, filepath.Join(out, "prowler"))...); err != nil {
+	for _, s := range p.after {
+		// What a tool writes goes beside the logs; the step's own log is its console output.
+		if _, err := runWith(s.tool, s.name, s.args(out, p.req.Regions)...); err != nil {
 			failed++
-			p.emit(fmt.Sprintf("Prowler %sfailed: %v", who, err), true)
+			p.emit(fmt.Sprintf("%s %sfailed: %v", s.name, who, err), true)
 			if ctx.Err() != nil {
 				return context.Cause(ctx)
 			}
-		} else {
-			p.emit("Prowler "+who+"finished", false)
+			continue
 		}
+		p.emit(s.name+" "+who+"finished", false)
 	}
 
 	if _, err := run("data", "-q", "--session", p.session, "--data", "all"); err != nil {
@@ -386,10 +428,7 @@ func (p *pacuRunner) one(ctx context.Context, n int, k pacuKeys) error {
 			p.emit("Pacu "+who+"downloads could not be copied: "+err.Error(), true)
 		}
 	}
-	steps := len(pacuModules)
-	if p.prowl != nil {
-		steps++
-	}
+	steps := len(p.modules) + len(p.after)
 	p.emit(fmt.Sprintf("Pacu %srun finished: %d of %d steps failed; output in %s", who, failed, steps, out), failed > 0)
 	return nil
 }
@@ -420,12 +459,12 @@ func (s *Server) startPacuRun(t *Task, req pacuRunReq, keys []pacuKeys, launch f
 		identify: stsAccount,
 		emit:     emit,
 	}
-	if req.Prowler {
-		if _, err := exec.LookPath("prowler"); err != nil {
-			emit("Prowler step skipped: prowler is not installed on this instance", true)
-		} else {
-			p.prowl = execProwler
+	for _, step := range awsSteps(req) {
+		if _, err := exec.LookPath(step.needs); err != nil {
+			emit(step.name+" step skipped: "+step.needs+" is not installed on this instance", true)
+			continue
 		}
+		p.after = append(p.after, step.awsStep)
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(s.ctx, pacuRunTimeout)

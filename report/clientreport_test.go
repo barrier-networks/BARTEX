@@ -58,3 +58,43 @@ func TestClientReportHTMLEmpty(t *testing.T) {
 		t.Errorf("empty report missing no-findings note")
 	}
 }
+
+// Each finding says how it was found, how to reproduce it and how to fix it. The
+// fields given with the finding win; a written report's sections fill the gaps.
+func TestClientReportFoundReproduceFix(t *testing.T) {
+	written := "## Overview\n\nA bucket is public.\n\n## Reproduction steps\n\n1. From the written report\n\n```\n## not a heading\n```\n\n## Remediation\n\nBlock public access.\n"
+	fs := []*db.DBFinding{
+		{ID: 1, Name: "Public bucket", Severity: "high", Summary: "Anyone can list it.",
+			Discovery: "Prowler check s3_bucket_public_access failed.", Reproduction: "aws s3 ls s3://example --no-sign-request",
+			Report: written},
+		{ID: 2, Name: "No MFA", Severity: "medium", Report: written},
+		{ID: 3, Name: "Bare", Severity: "low"},
+	}
+	meta := ClientReportMeta{Client: "Acme", Kind: KindCloud, ScopeSummary: "AWS account 111111111111",
+		Tools: []ReportTool{{Name: "Prowler", Purpose: "Configuration checked", Scope: "111111111111"}}}
+	html, err := ClientReportHTML(fs, meta, time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Cloud Security Assessment Report", "authorised cloud security assessment",
+		"How it was found", "How to reproduce", "How to fix",
+		"Prowler check s3_bucket_public_access failed.",
+		"aws s3 ls s3://example --no-sign-request", // the field, not the written report's steps
+		"1. From the written report",               // finding 2 falls back to the written report
+		"## not a heading",                         // a fenced line does not end the section
+		"Block public access.",
+		"Not recorded for this finding.",
+		"<td>Prowler</td>", "CIS Benchmarks",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("report HTML missing %q", want)
+		}
+	}
+	if strings.Contains(html, "OWASP Testing Guide") || strings.Contains(html, "—") {
+		t.Errorf("a cloud report must not carry the penetration-test methodology, and no em dashes")
+	}
+	if got := reportSection(written, "remediation"); got != "Block public access." {
+		t.Errorf("section = %q", got)
+	}
+}

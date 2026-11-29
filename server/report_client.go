@@ -56,7 +56,7 @@ func (s *Server) getTaskReportHTML(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	html, err := report.ClientReportHTML(fs, taskReportMeta(r), time.Now())
+	html, err := report.ClientReportHTML(fs, s.taskCloudReportMeta(id, taskReportMeta(r)), time.Now())
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -78,7 +78,7 @@ func (s *Server) getTaskReportPDF(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	html, err := report.ClientReportHTML(fs, taskReportMeta(r), time.Now())
+	html, err := report.ClientReportHTML(fs, s.taskCloudReportMeta(id, taskReportMeta(r)), time.Now())
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return

@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { REPORT_FIELDS_LINE } from "@/lib/cloud-goal";
 import type { TaskCredentialInput } from "@/lib/types";
 
 // The Cloud Assessment page launches a read-only assessment of AWS or of Azure
@@ -47,6 +48,35 @@ const AWS_REGIONS = [
   "ap-southeast-2",
 ];
 
+// What a credentialed AWS assessment can cover. The keys are the server's (pacu_run.go);
+// ran is what the goal tells the agents the server did and where the output is.
+const AWS_CHECKS = [
+  {
+    key: "identity",
+    label: "Identity and access",
+    hint: "IAM, Identity Center, privilege-escalation paths, and what AWS reports as shared outside the account. Pacu and IAM Access Analyzer.",
+    ran: "Pacu's IAM and Identity Center enumeration and privilege-escalation path analysis (one log per step), and the account's own IAM Access Analyzer findings (access-analyzer folder, one JSON file per analyzer)",
+  },
+  {
+    key: "resources",
+    label: "Workloads and exposure",
+    hint: "What is running and reachable, role trusts, and secrets left in configuration. Pacu and CloudFox. CloudFox reads every region enabled in the account.",
+    ran: "Pacu's workload, DNS and detection-service enumeration (one log per step), and CloudFox all-checks (cloudfox folder: tables and loot files)",
+  },
+  {
+    key: "posture",
+    label: "Configuration posture",
+    hint: "Settings checked against the CIS and other benchmarks. Prowler. About 10 minutes for a large account.",
+    ran: "Prowler's posture checks (prowler folder: json-ocsf, csv, html)",
+  },
+  {
+    key: "kubernetes",
+    label: "Kubernetes (EKS)",
+    hint: "Checks inside each EKS cluster. Each cluster must give the assessment role a read-only access entry and be reachable from this instance.",
+    ran: "Prowler's Kubernetes checks inside each EKS cluster (kubernetes folder, one folder per cluster)",
+  },
+];
+
 export default function CloudAssessmentPage() {
   const router = useRouter();
 
@@ -55,7 +85,8 @@ export default function CloudAssessmentPage() {
   const [regions, setRegions] = React.useState<string[]>(["us-east-1"]);
   const [credentialed, setCredentialed] = React.useState(true);
   const [serverPacu, setServerPacu] = React.useState(true);
-  const [serverProwler, setServerProwler] = React.useState(true);
+  const [checks, setChecks] = React.useState<string[]>(AWS_CHECKS.map((c) => c.key));
+  const [external, setExternal] = React.useState(true);
   const [provider, setProvider] = React.useState<"aws" | "azure">("aws");
   const [accessKeyId, setAccessKeyId] = React.useState("");
   const [secretKey, setSecretKey] = React.useState("");
@@ -172,22 +203,27 @@ export default function CloudAssessmentPage() {
     const lines = [
       `Perform an AUTHORIZED, read-only AWS cloud security assessment of account(s): ${scope}. Regions: ${regionLine}.`,
       "",
-      "1) External / anonymous: enumerate publicly exposed resources for the in-scope accounts (S3 buckets, public services, exposed endpoints) and confirm each exposure anonymously before reporting it.",
     ];
-    if (credentialed && serverPacu && serverProwler) {
+    if (external) {
       lines.push(
-        "2) Credentialed read: before this task's agents started, the server ran Pacu's read-only enumeration and IAM privilege-escalation path analysis, and then Prowler's posture checks, with this task's credentials (domain=aws). The run has finished. Its output is in the task directory under cloud-recon/pacu (../cloud-recon/pacu from an intent's working directory), one folder per account ID: one log per step, and Prowler's findings (json-ocsf, csv, html) in the prowler folder. Do not run Pacu or Prowler again. Triage that output: confirm and rank Prowler's failed checks, and review by hand only what neither tool covers.",
+        "External / anonymous: enumerate publicly exposed resources for the in-scope accounts (S3 buckets, public services, exposed endpoints) and confirm each exposure anonymously before reporting it.",
       );
-    } else if (credentialed && serverPacu) {
+    }
+    if (credentialed && serverPacu) {
+      const ran = AWS_CHECKS.filter((c) => checks.includes(c.key)).map((c) => `- ${c.ran}`);
       lines.push(
-        "2) Credentialed read: before this task's agents started, the server ran Pacu's read-only enumeration and IAM privilege-escalation path analysis with this task's credentials (domain=aws). The run has finished. Its raw output is in the task directory under cloud-recon/pacu (../cloud-recon/pacu from an intent's working directory), one folder per account ID, one log per step. Do not run Pacu again. Triage that output, and add a CSPM-style posture review across IAM, network, logging, encryption and public-access settings for anything it does not cover.",
+        "Credentialed read: before this task's agents started, the server ran these read-only, with this task's credentials (domain=aws):",
+        ...ran,
+        "The run has finished. Its output is in the task directory under cloud-recon/pacu (../cloud-recon/pacu from an intent's working directory), one folder per account ID. Do not run these tools again. Triage that output: confirm each issue against the account, rank it, and review by hand only what the tools do not cover. A step whose log ends with a line starting [bartex] FAILED did not complete: say so, and do not treat that area as clean.",
       );
     } else if (credentialed) {
       lines.push(
-        "2) Credentialed read: using the scoped read-only keys in this task's credentials (domain=aws), run a CSPM-style posture review across IAM, network, logging, encryption and public-access settings, and drive Pacu headlessly for read-only enumeration (whoami / enum modules) and IAM privilege-escalation PATH ANALYSIS only (iam__privesc_scan — no changes).",
+        "Credentialed read: using the scoped read-only keys in this task's credentials (domain=aws), run a CSPM-style posture review across IAM, network, logging, encryption and public-access settings, and drive Pacu headlessly for read-only enumeration (whoami / enum modules) and IAM privilege-escalation PATH ANALYSIS only (iam__privesc_scan — no changes).",
       );
     }
     lines.push(
+      "",
+      REPORT_FIELDS_LINE,
       "",
       "Read-only always: never Put/Create/Delete/Update/Attach, never AssumeRole into another account, never exfiltrate data, and enumerate only within the named account IDs. Report confirmed public exposure and high-risk misconfigurations with evidence.",
     );
@@ -206,6 +242,14 @@ export default function CloudAssessmentPage() {
     // The server refuses a goal that names no target, and the account IDs are the target.
     if (accountIds.length === 0 || accountIds.length !== validAccounts.length) {
       toast.error("Enter the 12-digit ID of every in-scope AWS account");
+      return;
+    }
+    if (!external && !credentialed) {
+      toast.error("Choose something to assess: external exposure, a credentialed read, or both");
+      return;
+    }
+    if (credentialed && serverPacu && checks.length === 0) {
+      toast.error("Choose at least one area for the credentialed read");
       return;
     }
     const viaRole = credentialed && useRole;
@@ -240,7 +284,11 @@ export default function CloudAssessmentPage() {
         awsOrgManagement: viaRole ? org?.management : undefined,
         pacuRun:
           credentialed && serverPacu
-            ? { regions: regionList, accounts: accountIds, prowler: serverProwler }
+            ? {
+                regions: regionList,
+                accounts: accountIds,
+                checks: AWS_CHECKS.map((c) => c.key).filter((k) => checks.includes(k)),
+              }
             : undefined,
       });
       toast.success("Cloud assessment task created");
@@ -342,9 +390,7 @@ export default function CloudAssessmentPage() {
           <CardTitle className="flex items-center gap-2 text-base">
             <KeyRoundIcon className="size-4" /> Credentialed read
           </CardTitle>
-          <CardDescription>
-            Scoped, read-only keys for a CSPM posture review and headless Pacu. Leave off for external-only.
-          </CardDescription>
+          <CardDescription>Read-only access for the tools below. Leave off for external-only.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="flex items-center justify-between rounded-md border p-3">
@@ -354,26 +400,56 @@ export default function CloudAssessmentPage() {
             </div>
             <Switch checked={credentialed} onCheckedChange={setCredentialed} />
           </div>
+          <div className="flex items-center justify-between rounded-md border p-3">
+            <div className="space-y-0.5">
+              <Label>External exposure</Label>
+              <p className="text-xs text-muted-foreground">
+                Agents look for publicly exposed resources without credentials and confirm each one anonymously.
+              </p>
+            </div>
+            <Switch checked={external} onCheckedChange={setExternal} />
+          </div>
           {credentialed ? (
             <div className="flex items-center justify-between rounded-md border p-3">
               <div className="space-y-0.5">
-                <Label>Run Pacu on the server</Label>
+                <Label>Run the tools on the server</Label>
                 <p className="text-xs text-muted-foreground">
-                  Runs the read-only Pacu modules directly, with no agent or LLM. Off = an agent drives Pacu.
+                  Runs the read-only tools directly, with no agent or LLM, and agents triage the output. Off = an agent
+                  drives Pacu.
                 </p>
               </div>
               <Switch checked={serverPacu} onCheckedChange={setServerPacu} />
             </div>
           ) : null}
           {credentialed && serverPacu ? (
-            <div className="flex items-center justify-between rounded-md border p-3">
-              <div className="space-y-0.5">
-                <Label>Run Prowler on the server</Label>
-                <p className="text-xs text-muted-foreground">
-                  Adds Prowler's posture checks for each account after Pacu. It can add an hour or more per account.
-                </p>
+            <div className="space-y-3 rounded-md border p-3">
+              <div className="flex items-center justify-between">
+                <Label>What to assess</Label>
+                <div className="flex gap-1">
+                  <Button size="sm" variant="ghost" onClick={() => setChecks(AWS_CHECKS.map((c) => c.key))}>
+                    All
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setChecks([])}>
+                    None
+                  </Button>
+                </div>
               </div>
-              <Switch checked={serverProwler} onCheckedChange={setServerProwler} />
+              {AWS_CHECKS.map((c) => (
+                <div key={c.key} className="flex items-start gap-2">
+                  <Checkbox
+                    id={`check-${c.key}`}
+                    className="mt-0.5"
+                    checked={checks.includes(c.key)}
+                    onCheckedChange={(on) =>
+                      setChecks((prev) => (on === true ? [...prev, c.key] : prev.filter((x) => x !== c.key)))
+                    }
+                  />
+                  <div className="space-y-0.5">
+                    <Label htmlFor={`check-${c.key}`}>{c.label}</Label>
+                    <p className="text-xs text-muted-foreground">{c.hint}</p>
+                  </div>
+                </div>
+              ))}
             </div>
           ) : null}
           {credentialed && roleAccess ? (

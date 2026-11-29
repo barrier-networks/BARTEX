@@ -121,10 +121,18 @@ func TestAzureRunReqValidate(t *testing.T) {
 		{TenantID: testAzureTenant},
 		{TenantID: testAzureTenant, Subscriptions: []string{"prod --exec"}},
 		{TenantID: testAzureTenant, Subscriptions: []string{testAzureSub, testAzureSub}},
+		{TenantID: testAzureTenant, Subscriptions: []string{testAzureSub}, Checks: []string{"kubernetes"}},
 	} {
 		if err := bad.validate(); err == nil {
 			t.Errorf("%+v must be rejected", bad)
 		}
+	}
+}
+
+func TestAzureRunFollowsTheAreasAsked(t *testing.T) {
+	steps := azureSteps(azureRunReq{TenantID: testAzureTenant, Subscriptions: []string{testAzureSub}, Checks: []string{checkIdentity}})("/out", "/home")
+	if len(steps) != 1 || steps[0].name != "azurehound" {
+		t.Fatalf("identity only: %+v", steps)
 	}
 }
 

@@ -36,7 +36,11 @@ func (s *Server) runHarnessIntent(ctx context.Context, t *Task, name string, int
 // It is the whole-task-handoff backend used when a task's effective backend is a
 // harness. activityNode is the task-root node the streamed log lines anchor to.
 func (s *Server) runHarnessTask(ctx context.Context, t *Task, name string, activityNode int64, emit func(db.Activity)) (nh.TerminalReason, error) {
-	return s.runHarnessSession(ctx, t, name, activityNode, s.harnessTaskPrompt(t), emit)
+	reason, err := s.runHarnessSession(ctx, t, name, activityNode, s.harnessTaskPrompt(t), emit)
+	// A harness task's session ending is the end of its work, whatever status the
+	// task is left in, so a cloud assessment's client report is written here too.
+	go s.writeCloudReport(t.ID)
+	return reason, err
 }
 
 // runHarnessSession is the shared launcher for both the per-intent and the

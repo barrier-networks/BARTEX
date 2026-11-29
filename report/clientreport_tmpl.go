@@ -12,7 +12,7 @@ const clientReportHTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Meta.Client}} — {{.Meta.Title}}</title>
+<title>{{.Meta.Client}}: {{.Meta.Title}}</title>
 <style>
   :root {
     /* Barrier brand (from the brand guidelines): Cobalt + Deep, Glow accent. */
@@ -70,6 +70,8 @@ const clientReportHTML = `<!doctype html>
   .meta-row b { color: var(--ink); }
   pre.evidence { background: var(--soft); border: 1px solid var(--line); border-radius: 6px;
     padding: 10px 12px; overflow-x: auto; font-size: 9.5pt; white-space: pre-wrap; word-break: break-word; }
+  .steps { white-space: pre-wrap; word-break: break-word; margin: 6px 0 14px; }
+  .finding h4 { margin: 16px 0 4px; color: var(--brand); }
   .muted { color: var(--muted); }
   .indicative { font-style: italic; color: var(--muted); font-size: 9pt; }
   footer { margin-top: 40px; border-top: 1px solid var(--line); padding-top: 12px;
@@ -123,7 +125,7 @@ const clientReportHTML = `<!doctype html>
   </table>
 
   <h2>Executive summary</h2>
-  <p>This report presents the results of an authorised penetration test carried out by
+  <p>This report presents the results of an authorised {{.Meta.Kind}} carried out by
     {{.Meta.Author}} on behalf of {{.Meta.Client}}. The assessment identified
     <b>{{.Total}}</b> finding{{if ne .Total 1}}s{{end}} across the authorised scope.
     {{if eq .HighestSeverity "critical"}}Critical issues were identified that require urgent remediation.
@@ -132,19 +134,34 @@ const clientReportHTML = `<!doctype html>
     {{else if eq .HighestSeverity "low"}}Only low-severity issues were identified; the overall exposure is limited.
     {{else if eq .HighestSeverity "info"}}Only informational observations were recorded.
     {{else}}No findings were recorded within the authorised scope for this assessment.{{end}}
-    Each finding below carries the evidence captured during testing and a CVSS v3.1 score to support prioritisation.</p>
+    Each finding below says how it was found, how to reproduce it and how to fix it, with the evidence captured
+    during testing and a CVSS v3.1 score to support prioritisation.</p>
 
   <div class="summary-cards">
     {{range .SeverityCounts}}<div class="card"><div class="n">{{.Count}}</div><div class="l"><span class="pill sev-{{.Class}}">{{.Severity}}</span></div></div>{{end}}
   </div>
 
   <h2>Scope &amp; methodology</h2>
+  {{if eq .Meta.Kind "cloud security assessment"}}
+  <p>The assessment was read-only and covered only the authorised scope{{if .Meta.ScopeSummary}} ({{.Meta.ScopeSummary}}){{end}}.
+    Nothing was created, changed or deleted. Publicly exposed resources were enumerated without credentials.
+    With the read-only access the client granted, the platform ran the tools below itself and its agents then
+    reviewed their output, confirmed each issue against the environment and ranked it. Checks follow the
+    <b>CIS Benchmarks</b> for the cloud provider and, where applicable, the <b>NCSC CAF</b>.</p>
+  {{if .Meta.Tools}}
+  <table>
+    <tr><th>Tool</th><th>Used for</th><th>Ran against</th></tr>
+    {{range .Meta.Tools}}<tr><td>{{.Name}}</td><td>{{.Purpose}}</td><td class="mono">{{.Scope}}</td></tr>{{end}}
+  </table>
+  {{end}}
+  {{else}}
   <p>Testing was conducted only against the authorised scope{{if .Meta.ScopeSummary}} ({{.Meta.ScopeSummary}}){{end}}
     and governed throughout by the platform's scope, approval and rules-of-engagement controls: every action is
     bound to the engagement's authorised targets and testing window, and autonomous actions pass through
     human-in-the-loop approval gates. The methodology aligns with industry guidance including the
     <b>OWASP Testing Guide</b>, <b>NIST SP 800-115</b> and, where applicable, the <b>NCSC CAF</b>.
     Findings are triaged and, for access-control issues, proven against a second account or role before being reported.</p>
+  {{end}}
 
   <h2>Findings summary</h2>
   {{if .Findings}}
@@ -178,7 +195,13 @@ const clientReportHTML = `<!doctype html>
       <span><b>Verification:</b> {{.Verification}}</span>
       {{if gt .PoE 0}}<span><b>Proof-of-exploitation:</b> level {{.PoE}}</span>{{end}}
     </div>
-    {{if .Summary}}<p>{{.Summary}}</p>{{end}}
+    {{if .Summary}}<h4>The finding</h4><p>{{.Summary}}</p>{{end}}
+    <h4>How it was found</h4>
+    {{if .Discovery}}<div class="steps">{{.Discovery}}</div>{{else}}<p class="muted">Not recorded for this finding.</p>{{end}}
+    <h4>How to reproduce</h4>
+    {{if .Reproduction}}<div class="steps">{{.Reproduction}}</div>{{else}}<p class="muted">Not recorded for this finding. The evidence below shows what was observed.</p>{{end}}
+    <h4>How to fix</h4>
+    {{if .Remediation}}<div class="steps">{{.Remediation}}</div>{{else}}<p class="muted">Not recorded for this finding.</p>{{end}}
     {{if .Evidence}}<h4>Evidence</h4><pre class="evidence">{{.Evidence}}</pre>{{end}}
     {{if .Traffic}}
     <h4>Captured traffic</h4>
