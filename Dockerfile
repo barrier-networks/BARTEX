@@ -232,6 +232,12 @@ RUN set -eux; \
     rm /tmp/cloudfox.zip; \
     cloudfox --version >/dev/null
 
+# Carlito has Calibri's metrics: the client report's PDF is set in it, per the
+# Barrier brand guidelines, since Calibri itself cannot be shipped.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-crosextra-carlito \
+    && rm -rf /var/lib/apt/lists/*
+
 
 # Preinstall Playwright MCP and CLI (globally) so no npx network download is needed at runtime.
 # @playwright/mcp: browser MCP runs directly via `npx @playwright/mcp` (installed globally, no -y/@latest needed).

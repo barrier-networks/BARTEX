@@ -24,7 +24,7 @@ const clientReportHTML = `<!doctype html>
   }
   * { box-sizing: border-box; }
   body { margin: 0; color: var(--ink); background: var(--bg);
-    font-family: "Aptos", "Calibri", "Segoe UI", system-ui, Arial, sans-serif;
+    font-family: "Calibri", "Carlito", "Segoe UI", system-ui, Arial, sans-serif;
     font-size: 11pt; line-height: 1.5; }
   code, pre, .mono { font-family: ui-monospace, "Cascadia Code", "Consolas", "Courier New", monospace; }
   .page { max-width: 900px; margin: 0 auto; padding: 32px 40px; }
