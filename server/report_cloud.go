@@ -17,20 +17,23 @@ import (
 // The client report of a cloud assessment.
 //
 // A task that had a server-side cloud run (pacu_run.go, azure_run.go) gets the
-// Barrier-branded report framed as a cloud assessment: its methodology lists the
-// tools the run actually completed and what they ran against, read from the
-// run's own directory. When the task ends the report is also written to
+// Barrier-branded report framed as a cloud assessment, naming the tools the run
+// actually completed, read from the run's own directory. When the task ends the report is also written to
 // <data>/tasks/<id>/report/, as HTML and, where a browser is installed, PDF.
 
-// cloudTools maps a step's log name to the tool it belongs to and what the tool
-// is for. A step whose name is not here is one of Pacu's modules.
-var cloudTools = map[string][2]string{
-	"prowler":         {"Prowler", "Configuration checked against the CIS and other benchmarks"},
-	"cloudfox":        {"CloudFox", "Reachable endpoints, role trusts and secrets left in configuration"},
-	"access-analyzer": {"AWS IAM Access Analyzer", "Resources AWS reports as shared outside the account"},
-	"kubernetes":      {"Prowler for Kubernetes", "Configuration inside each EKS cluster"},
-	"azurehound":      {"AzureHound", "Directory objects and role assignments, for privileged-access paths"},
+// cloudTools maps a step's log name to the tool it belongs to. A step whose
+// name is not here is one of Pacu's modules.
+var cloudTools = map[string]string{
+	"prowler":         "Prowler",
+	"cloudfox":        "CloudFox",
+	"access-analyzer": "AWS IAM Access Analyzer",
+	"kubernetes":      "Prowler for Kubernetes",
+	"azurehound":      "AzureHound",
 }
+
+// nothingToAssess is what a step logs when its target does not exist in the
+// account, so the report does not name a tool that checked nothing.
+const nothingToAssess = "No EKS clusters in the regions assessed."
 
 const pacuToolName = "Pacu"
 
@@ -56,8 +59,8 @@ func cloudReportMeta(taskDir string) (meta report.ClientReportMeta, ok bool) {
 		if st.FinishedAt != nil && st.FinishedAt.After(end) {
 			end = *st.FinishedAt
 		}
-		// Which targets each tool finished against, a failed step left out.
-		ran := map[string][]string{}
+		// The tools that finished against at least one target.
+		ran := map[string]bool{}
 		var targets []string
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
@@ -70,16 +73,15 @@ func cloudReportMeta(taskDir string) (meta report.ClientReportMeta, ok bool) {
 				step := strings.TrimSuffix(filepath.Base(l)[3:], ".log")
 				tool := pacuToolName
 				if known, isTool := cloudTools[step]; isTool {
-					tool = known[0]
+					tool = known
 				} else if run.dir != "pacu" || step == "session" || step == "data" {
 					continue
 				}
-				if body, err := os.ReadFile(l); err != nil || strings.Contains(string(body), "[bartex] FAILED: ") {
+				body, err := os.ReadFile(l)
+				if err != nil || strings.Contains(string(body), "[bartex] FAILED: ") || strings.Contains(string(body), nothingToAssess) {
 					continue
 				}
-				if !slices.Contains(ran[tool], e.Name()) {
-					ran[tool] = append(ran[tool], e.Name())
-				}
+				ran[tool] = true
 			}
 		}
 		if len(targets) == 0 {
@@ -94,13 +96,10 @@ func cloudReportMeta(taskDir string) (meta report.ClientReportMeta, ok bool) {
 			line += " in " + strings.Join(st.Regions, ", ")
 		}
 		scope = append(scope, line)
-		if on := ran[pacuToolName]; len(on) > 0 {
-			meta.Tools = append(meta.Tools, report.ReportTool{Name: pacuToolName,
-				Purpose: "Identities, permissions, workloads and detection services listed; privilege-escalation paths analysed", Scope: strings.Join(on, ", ")})
-		}
-		for _, step := range []string{"access-analyzer", "cloudfox", "kubernetes", "azurehound", "prowler"} {
-			if on := ran[cloudTools[step][0]]; len(on) > 0 {
-				meta.Tools = append(meta.Tools, report.ReportTool{Name: cloudTools[step][0], Purpose: cloudTools[step][1], Scope: strings.Join(on, ", ")})
+		for _, tool := range []string{pacuToolName, cloudTools["access-analyzer"], cloudTools["cloudfox"],
+			cloudTools["kubernetes"], cloudTools["azurehound"], cloudTools["prowler"]} {
+			if ran[tool] && !slices.Contains(meta.Tools, tool) {
+				meta.Tools = append(meta.Tools, tool)
 			}
 		}
 	}

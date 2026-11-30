@@ -26,15 +26,9 @@ type ClientReportMeta struct {
 	// Kind names the work in running text: "penetration test" (the default) or
 	// "cloud security assessment".
 	Kind string
-	// Tools lists what was run and what each was for, in the methodology section.
-	Tools []ReportTool
-}
-
-// ReportTool is one tool or check a server-side assessment ran.
-type ReportTool struct {
-	Name    string // e.g. "Prowler"
-	Purpose string // what it was run for
-	Scope   string // the accounts, tenant or subscriptions it ran against
+	// Tools names what a server-side assessment ran. The report lists the names
+	// and nothing more.
+	Tools []string
 }
 
 // KindCloud is the Kind of a cloud assessment's report.
@@ -153,12 +147,12 @@ func ClientReportHTML(fs []*db.DBFinding, meta ClientReportMeta, generatedAt tim
 			VerificationNote: f.VerificationNote,
 			PoE:              f.PoELevel,
 			Summary:          strings.TrimSpace(f.Summary),
-			Evidence:         strings.TrimSpace(f.Evidence),
+			Evidence:         codeText(f.Evidence),
 			Counterevidence:  strings.TrimSpace(f.Counterevidence),
 			Confidence:       strings.TrimSpace(f.ConfidenceRationale),
 			// The fields given with the finding win; a written report's sections fill the gaps.
 			Discovery:    firstText(f.Discovery, reportSection(f.Report, "how it was found", "discovery")),
-			Reproduction: firstText(f.Reproduction, reportSection(f.Report, "reproduction steps", "reproduction", "how to reproduce", "poc")),
+			Reproduction: codeText(firstText(f.Reproduction, reportSection(f.Report, "reproduction steps", "reproduction", "how to reproduce", "poc"))),
 			Remediation:  firstText(f.Remediation, reportSection(f.Report, "remediation", "how to fix", "recommendation")),
 			Assets:       f.AssetIDs,
 		}
@@ -205,6 +199,18 @@ func firstText(candidates ...string) string {
 		}
 	}
 	return ""
+}
+
+// codeText prepares text the report prints in a code block: Markdown fences
+// around it would otherwise be printed as text.
+func codeText(s string) string {
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(s), "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "```") {
+			out = append(out, strings.TrimRight(line, " \t\r"))
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
 // reportSection returns the body of the first "## <heading>" section of a

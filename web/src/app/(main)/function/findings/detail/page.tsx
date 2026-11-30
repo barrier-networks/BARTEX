@@ -202,7 +202,11 @@ function FindingDetailInner() {
                       <CardTitle className="text-sm">{title}</CardTitle>
                     </CardHeader>
                     <CardContent>
-                      <p className="text-sm leading-relaxed whitespace-pre-wrap">{text}</p>
+                      {title === "How to reproduce" ? (
+                        <pre className="overflow-x-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-xs">{text}</pre>
+                      ) : (
+                        <p className="text-sm leading-relaxed whitespace-pre-wrap">{text}</p>
+                      )}
                     </CardContent>
                   </Card>
                 ) : null,

@@ -207,7 +207,7 @@ func execEKSChecks(ctx context.Context, env []string, args ...string) (string, e
 		}
 	}
 	if clusters == 0 && failed == 0 {
-		log.WriteString("No EKS clusters in the regions assessed.\n")
+		log.WriteString(nothingToAssess + "\n")
 	}
 	if failed > 0 {
 		return log.String(), fmt.Errorf("%d cluster or region check(s) could not be completed", failed)
