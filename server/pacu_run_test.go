@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -274,13 +275,18 @@ func TestPacuRunDetectsFailureInOutput(t *testing.T) {
 func TestPacuRunAddsProwlerStep(t *testing.T) {
 	f, p := newPacuFake(t)
 	var prowled [][]string
-	p.prowl = func(_ context.Context, env []string, args ...string) (string, error) {
+	steps := awsSteps(pacuRunReq{Checks: []string{checkPosture}})
+	if len(steps) != 1 || steps[0].name != "prowler" || steps[0].needs != "prowler" {
+		t.Fatalf("posture steps = %+v", steps)
+	}
+	steps[0].tool = func(_ context.Context, env []string, args ...string) (string, error) {
 		prowled = append(prowled, args)
 		if !strings.Contains(strings.Join(env, "\n"), "AWS_SHARED_CREDENTIALS_FILE=") {
 			t.Errorf("Prowler must read the run's own profile")
 		}
 		return "report key s3cr3t-value", nil
 	}
+	p.after = []awsStep{steps[0].awsStep}
 	p.all(context.Background(), testPacuKeys)
 
 	out := filepath.Join(p.dir, "111111111111")
@@ -306,5 +312,125 @@ func TestPacuRunAddsProwlerStep(t *testing.T) {
 	}
 	if f.errors != 0 {
 		t.Fatalf("events = %v", f.events)
+	}
+}
+
+// The areas a request names decide which Pacu modules and which other tools run.
+func TestAWSRunFollowsTheAreasAsked(t *testing.T) {
+	names := func(req pacuRunReq) (mods, steps []string) {
+		for _, m := range req.modules() {
+			mods = append(mods, m.name)
+		}
+		for _, s := range awsSteps(req) {
+			steps = append(steps, s.name)
+		}
+		return
+	}
+	mods, steps := names(pacuRunReq{})
+	if len(mods) != len(pacuModules) || strings.Join(steps, " ") != "access-analyzer cloudfox kubernetes prowler" {
+		t.Fatalf("no areas named must mean all: %v %v", mods, steps)
+	}
+	mods, steps = names(pacuRunReq{Checks: []string{checkPosture}})
+	if strings.Join(mods, " ") != "iam__detect_honeytokens aws__enum_account" || strings.Join(steps, " ") != "prowler" {
+		t.Fatalf("posture only: %v %v", mods, steps)
+	}
+	mods, steps = names(pacuRunReq{Checks: []string{checkResources}})
+	if slices.Contains(mods, "iam__privesc_scan") || !slices.Contains(mods, "ec2__enum") || strings.Join(steps, " ") != "cloudfox" {
+		t.Fatalf("resources only: %v %v", mods, steps)
+	}
+	bad := pacuRunReq{Regions: []string{"eu-west-2"}, Accounts: []string{"111111111111"}, Checks: []string{"everything"}}
+	if err := bad.validate(); err == nil {
+		t.Fatal("an unknown area must be refused")
+	}
+	if got := strings.Join(cloudFoxAWSArgs("/out"), " "); got != "aws --profile bartex --outdir /out -y -v 1 all-checks" {
+		t.Fatalf("cloudfox args = %s", got)
+	}
+}
+
+func stubAWSCLI(t *testing.T, answer func(args []string) (string, error)) {
+	t.Helper()
+	old := awsCLI
+	awsCLI = func(_ context.Context, _ []string, args ...string) (string, error) { return answer(args) }
+	t.Cleanup(func() { awsCLI = old })
+}
+
+func TestAccessAnalyzerSavesActiveFindings(t *testing.T) {
+	stubAWSCLI(t, func(args []string) (string, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "list-analyzers --region eu-west-2"):
+			return `{"analyzers":[{"arn":"arn:a","name":"org","type":"ORGANIZATION","status":"ACTIVE"},{"arn":"arn:b","name":"old","type":"ACCOUNT","status":"FAILED"}]}`, nil
+		case strings.Contains(joined, "list-analyzers"):
+			return `{"analyzers":[]}`, nil
+		case strings.Contains(joined, "list-findings-v2 --analyzer-arn arn:a"):
+			return `{"findings":[{"id":"1"},{"id":"2"}]}`, nil
+		}
+		return "unexpected call", errors.New("exit status 1")
+	})
+	dir := filepath.Join(t.TempDir(), "access-analyzer")
+	log, err := execAccessAnalyzer(context.Background(), nil, dir, "eu-west-2", "us-east-1")
+	if err != nil || !strings.Contains(log, "analyzer org (ORGANIZATION): 2 active finding(s)") || !strings.Contains(log, "old (ACCOUNT) is FAILED") {
+		t.Fatalf("err=%v log=%s", err, log)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "eu-west-2-org.json")); err != nil || !strings.Contains(string(b), `"id":"2"`) {
+		t.Fatalf("findings file: %v %s", err, b)
+	}
+}
+
+func TestAccessAnalyzerSaysWhenThereIsNone(t *testing.T) {
+	stubAWSCLI(t, func([]string) (string, error) { return `{"analyzers":[]}`, nil })
+	log, err := execAccessAnalyzer(context.Background(), nil, t.TempDir(), "eu-west-2")
+	if err != nil || !strings.Contains(log, "No active IAM Access Analyzer") {
+		t.Fatalf("err=%v log=%s", err, log)
+	}
+	stubAWSCLI(t, func([]string) (string, error) {
+		return "An error occurred (AccessDeniedException)", errors.New("exit status 254")
+	})
+	if _, err := execAccessAnalyzer(context.Background(), nil, t.TempDir(), "eu-west-2"); err == nil {
+		t.Fatal("an analyzer that cannot be read is a failed step, not an absent one")
+	}
+}
+
+func TestEKSChecksRunPerClusterAndReportRefusals(t *testing.T) {
+	home := t.TempDir()
+	env := []string{"HOME=" + home}
+	stubAWSCLI(t, func(args []string) (string, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "list-clusters --region eu-west-2"):
+			return `{"clusters":["keep","locked"]}`, nil
+		case strings.Contains(joined, "list-clusters"):
+			return `{"clusters":[]}`, nil
+		case strings.Contains(joined, "update-kubeconfig"):
+			if !strings.Contains(joined, "--profile bartex --kubeconfig "+filepath.Join(home, "kube")) {
+				t.Errorf("kubeconfig must use the run's profile and home: %s", joined)
+			}
+			return "Added new context", nil
+		}
+		return "unexpected call", errors.New("exit status 1")
+	})
+	old := prowlerForEKS
+	t.Cleanup(func() { prowlerForEKS = old })
+	var scanned []string
+	prowlerForEKS = func(_ context.Context, _ []string, args ...string) (string, error) {
+		scanned = append(scanned, strings.Join(args, " "))
+		if strings.Contains(args[2], "locked") {
+			return "kubernetes.client.exceptions.ApiException: (401) Reason: Unauthorized", nil
+		}
+		return "done", nil
+	}
+	dir := filepath.Join(t.TempDir(), "kubernetes")
+	log, err := execEKSChecks(context.Background(), env, dir, "eu-west-2", "us-east-1")
+	if len(scanned) != 2 || !strings.HasPrefix(scanned[0], "kubernetes --kubeconfig-file "+filepath.Join(home, "kube", "eu-west-2-keep")+" --output-formats") ||
+		!strings.Contains(scanned[0], "--output-directory "+filepath.Join(dir, "eu-west-2-keep")) {
+		t.Fatalf("scans = %v", scanned)
+	}
+	if err == nil || !strings.Contains(log, "eu-west-2-locked: not assessed") || !strings.Contains(log, "AmazonEKSViewPolicy") || strings.Contains(log, "eu-west-2-keep: not assessed") {
+		t.Fatalf("err=%v log=%s", err, log)
+	}
+
+	stubAWSCLI(t, func([]string) (string, error) { return `{"clusters":[]}`, nil })
+	if log, err := execEKSChecks(context.Background(), env, dir, "eu-west-2"); err != nil || !strings.Contains(log, "No EKS clusters") {
+		t.Fatalf("err=%v log=%s", err, log)
 	}
 }

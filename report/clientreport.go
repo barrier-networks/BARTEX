@@ -23,11 +23,26 @@ type ClientReportMeta struct {
 	PeriodStart    string // test window start (pre-formatted)
 	PeriodEnd      string // test window end (pre-formatted)
 	ScopeSummary   string // one-line authorised-scope summary
+	// Kind names the work in running text: "penetration test" (the default) or
+	// "cloud security assessment".
+	Kind string
+	// Tools names what a server-side assessment ran. The report lists the names
+	// and nothing more.
+	Tools []string
 }
 
+// KindCloud is the Kind of a cloud assessment's report.
+const KindCloud = "cloud security assessment"
+
 func (m ClientReportMeta) withDefaults() ClientReportMeta {
+	if m.Kind == "" {
+		m.Kind = "penetration test"
+	}
 	if m.Title == "" {
 		m.Title = "Penetration Test Report"
+		if m.Kind == KindCloud {
+			m.Title = "Cloud Security Assessment Report"
+		}
 	}
 	if m.Classification == "" {
 		m.Classification = "CONFIDENTIAL"
@@ -65,6 +80,8 @@ type reportFinding struct {
 	Evidence         string
 	Counterevidence  string
 	Confidence       string
+	Reproduction     string // how to reproduce it
+	Remediation      string // how to fix it
 	Assets           []int64
 	Traffic          []reportTrafficRow
 }
@@ -129,10 +146,13 @@ func ClientReportHTML(fs []*db.DBFinding, meta ClientReportMeta, generatedAt tim
 			VerificationNote: f.VerificationNote,
 			PoE:              f.PoELevel,
 			Summary:          strings.TrimSpace(f.Summary),
-			Evidence:         strings.TrimSpace(f.Evidence),
+			Evidence:         codeText(f.Evidence),
 			Counterevidence:  strings.TrimSpace(f.Counterevidence),
 			Confidence:       strings.TrimSpace(f.ConfidenceRationale),
-			Assets:           f.AssetIDs,
+			// The fields given with the finding win; a written report's sections fill the gaps.
+			Reproduction: codeText(firstText(f.Reproduction, reportSection(f.Report, "reproduction steps", "reproduction", "how to reproduce", "poc"))),
+			Remediation:  firstText(f.Remediation, reportSection(f.Report, "remediation", "how to fix", "recommendation")),
+			Assets:       f.AssetIDs,
 		}
 		for _, b := range f.TrafficBindings {
 			rf.Traffic = append(rf.Traffic, reportTrafficRow{
@@ -168,6 +188,53 @@ func ClientReportHTML(fs []*db.DBFinding, meta ClientReportMeta, generatedAt tim
 		return "", err
 	}
 	return b.String(), nil
+}
+
+func firstText(candidates ...string) string {
+	for _, c := range candidates {
+		if c = strings.TrimSpace(c); c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
+// codeText prepares text the report prints in a code block: Markdown fences
+// around it would otherwise be printed as text.
+func codeText(s string) string {
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(s), "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "```") {
+			out = append(out, strings.TrimRight(line, " \t\r"))
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+// reportSection returns the body of the first "## <heading>" section of a
+// finding's Markdown report whose heading is one of the names given.
+func reportSection(markdown string, names ...string) string {
+	var body []string
+	in, fenced := false, false
+	for _, line := range strings.Split(markdown, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			fenced = !fenced
+		}
+		if title, ok := strings.CutPrefix(line, "## "); ok && !fenced {
+			if in {
+				break
+			}
+			title = strings.ToLower(strings.TrimSpace(strings.Trim(title, "#")))
+			for _, name := range names {
+				in = in || title == name
+			}
+			continue
+		}
+		if in {
+			body = append(body, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(body, "\n"))
 }
 
 func clientFindingTitle(f *db.DBFinding) string {

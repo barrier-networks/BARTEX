@@ -14,7 +14,24 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
+import { REPORT_FIELDS_LINE } from "@/lib/cloud-goal";
 import type { AzureTenantAccess } from "@/lib/types";
+
+// What an Azure assessment can cover. The keys are the server's (azure_run.go).
+const AZURE_CHECKS = [
+  {
+    key: "posture",
+    label: "Configuration posture",
+    hint: "Subscription and Entra ID settings checked against the CIS and other benchmarks. Prowler.",
+    ran: "Prowler's Azure and Entra ID posture checks (prowler folder: json-ocsf, csv, html)",
+  },
+  {
+    key: "identity",
+    label: "Identity and privileged access",
+    hint: "Users, groups, applications, service principals and role assignments, for paths to privileged roles. AzureHound.",
+    ran: "AzureHound's collection of the directory and role assignments (azurehound.json)",
+  },
+];
 
 const GUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -29,6 +46,8 @@ export function AzureAssessment() {
   const [consentUrl, setConsentUrl] = React.useState("");
   const [access, setAccess] = React.useState<AzureTenantAccess | null>(null);
   const [selected, setSelected] = React.useState<string[]>([]);
+  const [checks, setChecks] = React.useState<string[]>(AZURE_CHECKS.map((c) => c.key));
+  const [external, setExternal] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
@@ -82,11 +101,23 @@ export function AzureAssessment() {
       toast.error("Verify access and select at least one subscription");
       return;
     }
+    if (checks.length === 0) {
+      toast.error("Choose at least one area to assess");
+      return;
+    }
     const goal = [
       `Perform an AUTHORIZED, read-only Azure cloud security assessment of tenant ${tenantId}, subscription(s): ${selected.join(", ")}.`,
       "",
-      "1) External / anonymous: enumerate publicly exposed resources for the tenant (storage accounts and containers, app services, exposed endpoints) and confirm each exposure anonymously before reporting it.",
-      "2) Credentialed read: before this task's agents started, the server ran Prowler's Azure and Entra ID posture checks and AzureHound's collection of the directory and role assignments, as this instance's read-only application. The run has finished. Its output is in the task directory under cloud-recon/azure (../cloud-recon/azure from an intent's working directory), in a folder named after the tenant ID: prowler/ holds the findings (json-ocsf, csv, html) and azurehound.json the directory graph. This task has no Azure credentials and must not ask for any. Triage that output: confirm and rank the failed checks, and work out privileged-access paths from the role assignments, application owners and service principal permissions.",
+      ...(external
+        ? [
+            "External / anonymous: enumerate publicly exposed resources for the tenant (storage accounts and containers, app services, exposed endpoints) and confirm each exposure anonymously before reporting it.",
+          ]
+        : []),
+      "Credentialed read: before this task's agents started, the server ran these read-only, as this instance's application:",
+      ...AZURE_CHECKS.filter((c) => checks.includes(c.key)).map((c) => `- ${c.ran}`),
+      "The run has finished. Its output is in the task directory under cloud-recon/azure (../cloud-recon/azure from an intent's working directory), in a folder named after the tenant ID. This task has no Azure credentials and must not ask for any. Triage that output: confirm and rank the failed checks, and work out privileged-access paths from the role assignments, application owners and service principal permissions. A step whose log ends with a line starting [bartex] FAILED did not complete: say so, and do not treat that area as clean.",
+      "",
+      REPORT_FIELDS_LINE,
       "",
       "Read-only always: never create, change or delete anything, never exfiltrate data, and stay within the named tenant and subscriptions. Report confirmed public exposure and high-risk misconfigurations with evidence.",
     ].join("\n");
@@ -96,7 +127,11 @@ export function AzureAssessment() {
         name: name.trim() || `Azure cloud assessment — ${access.tenant_name || tenantId}`,
         description: `Read-only Azure cloud assessment of tenant ${tenantId}`,
         goal,
-        azureRun: { tenantId, subscriptions: selected },
+        azureRun: {
+          tenantId,
+          subscriptions: selected,
+          checks: AZURE_CHECKS.map((c) => c.key).filter((k) => checks.includes(k)),
+        },
       });
       toast.success("Cloud assessment task created");
       router.push(`/function/tasks/detail?id=${encodeURIComponent(task.id)}`);
@@ -239,6 +274,47 @@ export function AzureAssessment() {
               </div>
             </div>
           ) : null}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">What to assess</CardTitle>
+          <CardDescription>
+            The server runs the tools for the ticked areas and agents triage the output.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          {AZURE_CHECKS.map((c) => (
+            <div key={c.key} className="flex items-start gap-2">
+              <Checkbox
+                id={`azure-check-${c.key}`}
+                className="mt-0.5"
+                checked={checks.includes(c.key)}
+                onCheckedChange={(on) =>
+                  setChecks((prev) => (on === true ? [...prev, c.key] : prev.filter((x) => x !== c.key)))
+                }
+              />
+              <div className="space-y-0.5">
+                <Label htmlFor={`azure-check-${c.key}`}>{c.label}</Label>
+                <p className="text-muted-foreground text-xs">{c.hint}</p>
+              </div>
+            </div>
+          ))}
+          <div className="flex items-start gap-2">
+            <Checkbox
+              id="azure-check-external"
+              className="mt-0.5"
+              checked={external}
+              onCheckedChange={(on) => setExternal(on === true)}
+            />
+            <div className="space-y-0.5">
+              <Label htmlFor="azure-check-external">External exposure</Label>
+              <p className="text-muted-foreground text-xs">
+                Agents look for publicly exposed resources without credentials and confirm each one anonymously.
+              </p>
+            </div>
+          </div>
         </CardContent>
       </Card>
 

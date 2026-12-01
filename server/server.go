@@ -178,6 +178,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		provByProfile:  map[int64]*provEntry{},
 		taskAgents:     map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
 		loginLimit: newLoginLimiter(time.Now), mcpTokens: newMCPTokenStore(), codex: newCodexAuth()}
+	m.onTaskEnd = s.writeCloudReport
 	s.engine.SetHarnessRunner(s.runHarnessIntent)
 	s.engine.SetHarnessTaskRunner(s.runHarnessTask, s.taskUsesHarness)
 	s.selfBaseURL = "http://127.0.0.1:8787"

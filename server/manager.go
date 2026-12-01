@@ -271,6 +271,10 @@ type DeleteTaskResult struct {
 // Manager owns the PostgreSQL data source (asset graph + every task's exploration
 // graph + config) and the in-memory set of task handles.
 type Manager struct {
+	// onTaskEnd, when set, is called in its own goroutine once a task reaches a
+	// terminal status.
+	onTaskEnd func(id string)
+
 	dir         string
 	pg          *pgdb.DB
 	assets      *pgdb.AssetStore
@@ -1621,6 +1625,9 @@ func (m *Manager) SetTaskStatusGuarded(id, status, endReason string) (won bool, 
 	}
 	m.mu.Unlock()
 	m.extractLessons(n)
+	if m.onTaskEnd != nil {
+		go m.onTaskEnd(id)
+	}
 	return true, nil
 }
 
@@ -1654,6 +1661,9 @@ func (m *Manager) SetTaskStatus(id, status string) error {
 	m.mu.Unlock()
 	if pgdb.IsTerminal(status) {
 		m.extractLessons(n)
+		if m.onTaskEnd != nil {
+			go m.onTaskEnd(id)
+		}
 	}
 	return nil
 }

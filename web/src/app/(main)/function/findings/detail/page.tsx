@@ -189,6 +189,27 @@ function FindingDetailInner() {
                   )}
                 </CardContent>
               </Card>
+              {(
+                [
+                  ["How to reproduce", finding.reproduction],
+                  ["How to fix", finding.remediation],
+                ] as const
+              ).map(([title, text]) =>
+                text?.trim() ? (
+                  <Card key={title}>
+                    <CardHeader>
+                      <CardTitle className="text-sm">{title}</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {title === "How to reproduce" ? (
+                        <pre className="overflow-x-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-xs">{text}</pre>
+                      ) : (
+                        <p className="text-sm leading-relaxed whitespace-pre-wrap">{text}</p>
+                      )}
+                    </CardContent>
+                  </Card>
+                ) : null,
+              )}
               {finding.counterevidence?.trim() && (
                 <Card>
                   <CardHeader>
@@ -225,7 +246,9 @@ function FindingDetailInner() {
                 <CardContent>
                   {finding.report_stale ? (
                     <Alert>
-                      <AlertDescription>Traffic evidence has changed; the detailed report is pending an update.</AlertDescription>
+                      <AlertDescription>
+                        Traffic evidence has changed; the detailed report is pending an update.
+                      </AlertDescription>
                     </Alert>
                   ) : null}
                   {finding.report ? (

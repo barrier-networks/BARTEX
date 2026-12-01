@@ -216,6 +216,28 @@ RUN set -eux; \
     rm /tmp/azurehound.zip; \
     azurehound --version >/dev/null
 
+# CloudFox (MIT): read-only AWS situational awareness for the Cloud Assessment
+# run: reachable endpoints, role trusts, secrets left in configuration. Release
+# binary, verified by checksum.
+ARG CLOUDFOX_VERSION=v2.0.5
+ARG CLOUDFOX_SHA256_AMD64=3cdc5a1a94ff14eb8df04d3dc8f9eca7db232a1315ceb8a7de26e4cb13e32fd5
+ARG CLOUDFOX_SHA256_ARM64=fcebd90329a8bb2f61c00cfb131572a44483251da532f1363a0ceb56541cd4ca
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    if [ "$arch" = "arm64" ]; then sum="${CLOUDFOX_SHA256_ARM64}"; else sum="${CLOUDFOX_SHA256_AMD64}"; fi; \
+    curl -fsSL -o /tmp/cloudfox.zip "https://github.com/BishopFox/cloudfox/releases/download/${CLOUDFOX_VERSION}/cloudfox-linux-${arch}.zip"; \
+    echo "${sum}  /tmp/cloudfox.zip" | sha256sum -c -; \
+    python -c "import zipfile; z = zipfile.ZipFile('/tmp/cloudfox.zip'); open('/usr/local/bin/cloudfox', 'wb').write(z.read(next(n for n in z.namelist() if n.split('/')[-1] == 'cloudfox')))"; \
+    chmod 0755 /usr/local/bin/cloudfox; \
+    rm /tmp/cloudfox.zip; \
+    cloudfox --version >/dev/null
+
+# Carlito has Calibri's metrics: the client report's PDF is set in it, per the
+# Barrier brand guidelines, since Calibri itself cannot be shipped.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-crosextra-carlito \
+    && rm -rf /var/lib/apt/lists/*
+
 
 # Preinstall Playwright MCP and CLI (globally) so no npx network download is needed at runtime.
 # @playwright/mcp: browser MCP runs directly via `npx @playwright/mcp` (installed globally, no -y/@latest needed).

@@ -289,14 +289,18 @@ export const api = {
     interceptRules?: AssetInterceptRuleInput[];
     credentials?: TaskCredentialInput[];
     awsRoleAccounts?: string[];
-    pacuRun?: { regions: string[]; accounts: string[]; prowler?: boolean };
-    azureRun?: { tenantId: string; subscriptions: string[] };
+    pacuRun?: { regions: string[]; accounts: string[]; checks?: string[] };
+    azureRun?: { tenantId: string; subscriptions: string[]; checks?: string[] };
     awsOrgManagement?: string;
   }) =>
     post<Task>("/tasks", {
       // the server runs Prowler and AzureHound itself, as this instance's application in the tenant
       azure_run: input.azureRun
-        ? { tenant_id: input.azureRun.tenantId, subscriptions: input.azureRun.subscriptions }
+        ? {
+            tenant_id: input.azureRun.tenantId,
+            subscriptions: input.azureRun.subscriptions,
+            checks: input.azureRun.checks ?? [],
+          }
         : null,
       pacu_run: input.pacuRun ?? null, // the server runs the read-only Pacu modules itself, with no agent
       aws_org_management: input.awsOrgManagement ?? "", // management account whose StackSet created the member roles
@@ -964,6 +968,18 @@ export const api = {
     ).then((r) => ({ ...r, deliveries: arr(r.deliveries) }));
   },
   notifyRetryDelivery: (id: number) => post<{ ok: boolean }>(`/notify/deliveries/${id}/retry`),
+  // The Barrier-branded client report of one task. PDF needs a browser on the server.
+  clientReport: async (taskId: string, format: "html" | "pdf") => {
+    const token = getToken();
+    const r = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/report.${format}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!r.ok) {
+      const body = (await r.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(body?.error ?? `report: ${r.status}`);
+    }
+    return r.blob();
+  },
   report: async (task?: string) => {
     if (MOCK) return mockReport(task);
     const token = getToken();

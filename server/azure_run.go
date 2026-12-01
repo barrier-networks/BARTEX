@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,12 +42,26 @@ const (
 type azureRunReq struct {
 	TenantID      string   `json:"tenant_id"`
 	Subscriptions []string `json:"subscriptions"`
+	// Checks names the areas to assess: posture (Prowler) and identity
+	// (AzureHound). Empty means both.
+	Checks []string `json:"checks,omitempty"`
+}
+
+var azureChecks = []string{checkPosture, checkIdentity}
+
+func (r *azureRunReq) has(check string) bool {
+	return len(r.Checks) == 0 || slices.Contains(r.Checks, check)
 }
 
 func (r *azureRunReq) validate() error {
 	r.TenantID = strings.ToLower(strings.TrimSpace(r.TenantID))
 	if !azureGUIDRe.MatchString(r.TenantID) {
 		return errors.New("azure_run needs the tenant ID (a GUID)")
+	}
+	for _, check := range r.Checks {
+		if !slices.Contains(azureChecks, check) {
+			return fmt.Errorf("azure_run: unknown check %q", check)
+		}
 	}
 	if len(r.Subscriptions) == 0 {
 		return errors.New("azure_run needs at least one subscription ID")
@@ -118,12 +133,16 @@ type azureRunner struct {
 // the secret is never on a command line.
 func azureSteps(req azureRunReq) func(out, home string) []azureStep {
 	return func(out, home string) []azureStep {
-		return []azureStep{
-			{name: "prowler", tool: execProwler, args: prowlerAzureArgs(req.Subscriptions, filepath.Join(out, "prowler"))},
-			{name: "azurehound", tool: execAzureHound, args: []string{
-				"list", "--config", filepath.Join(home, "azurehound.json"), "--output", filepath.Join(out, "azurehound.json"),
-			}},
+		var steps []azureStep
+		if req.has(checkPosture) {
+			steps = append(steps, azureStep{name: "prowler", tool: execProwler, args: prowlerAzureArgs(req.Subscriptions, filepath.Join(out, "prowler"))})
 		}
+		if req.has(checkIdentity) {
+			steps = append(steps, azureStep{name: "azurehound", tool: execAzureHound, args: []string{
+				"list", "--config", filepath.Join(home, "azurehound.json"), "--output", filepath.Join(out, "azurehound.json"),
+			}})
+		}
+		return steps
 	}
 }
 

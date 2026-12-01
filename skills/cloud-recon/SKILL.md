@@ -63,7 +63,7 @@ Record every confirmed-anonymous access with the exact command and response. Res
 
 ### Phase 2 — Credentialed read-only posture scan
 
-**Server-side runs.** A task created from the Cloud Assessment page usually has this phase's tools already run by the server before any agent starts. When the goal says so, do not run them again: read the output under `../cloud-recon/pacu/<account>/` (Pacu logs, and Prowler findings in `prowler/`) or `../cloud-recon/azure/<tenant>/` (Prowler findings in `prowler/`, the directory graph in `azurehound.json`), and triage it. Start from Prowler's `*.ocsf.json` and filter to failed checks of high and critical severity with `jq`; the files are large, so never read one whole. An Azure task has no credentials for you to use.
+**Server-side runs.** A task created from the Cloud Assessment page usually has this phase's tools already run by the server before any agent starts. When the goal says so, do not run them again: read the output under `../cloud-recon/pacu/<account>/` (Pacu logs; Prowler findings in `prowler/`; CloudFox tables and loot files in `cloudfox/`; IAM Access Analyzer findings in `access-analyzer/`; per-cluster Prowler findings in `kubernetes/`; only the areas the goal lists are there) or `../cloud-recon/azure/<tenant>/` (Prowler findings in `prowler/`, the directory graph in `azurehound.json`), and triage it. Start from Prowler's `*.ocsf.json` and filter to failed checks of high and critical severity with `jq`; the files are large, so never read one whole. An Azure task has no credentials for you to use. A step whose log ends with a line starting `[bartex] FAILED` did not complete: say so and do not treat that area as clean.
 
 Only with operator-supplied scoped keys and only against the authorized account. Run a CSPM tool in read-only mode and let it enumerate posture across services. Per-provider command lines and the check taxonomy are in [reference.md](reference.md).
 
@@ -89,7 +89,7 @@ The CSPM tool produces *candidates*. Each is a lead, not a proof; Phase 3 confir
 
 - `insert_assets` for every in-scope cloud resource discovered (buckets, storage accounts, compute instances, public endpoints, IAM principals as applicable), tagged by provider, account/subscription/project, region, and exposure state (`public-read`, `public-list`, `private`, `internal`).
 - `record_fact` for posture observations that are not standalone findings (an unrotated key, a disabled log) and for `source=third_party_intel` resource names that exist but are not accessible.
-- `report_finding` for each confirmed exposure/misconfiguration, each with: perspective (external/credentialed), the exact reproducing command and response, the proof basis (`anonymous-access-confirmed` or `policy-read, not-exercised`), affected account/resource IDs, and a measured impact with its denominator (e.g. "N of M buckets in account X allow anonymous list").
+- `report_finding` for each confirmed exposure/misconfiguration, each with: perspective (external/credentialed), the exact reproducing command and response, the proof basis (`anonymous-access-confirmed` or `policy-read, not-exercised`), affected account/resource IDs, and a measured impact with its denominator (e.g. "N of M buckets in account X allow anonymous list"). Always fill these, which the client report prints for every finding: `evidence` is facts only, verbatim (the command or the output file with line numbers, then the output or records exactly as returned, with resource IDs, ARNs and regions; no interpretation or summary); `reproduction` is only the exact read-only commands, one per line and ready to paste, with the output to expect on a line starting with `#`; `remediation` is the specific change and how to check it worked.
 
 ## Tools
 
@@ -100,6 +100,8 @@ The CSPM tool produces *candidates*. Each is a lead, not a proof; Phase 3 confir
 | gcloud / gsutil / bq | GCP enumeration, `auth list`, `storage ls` | preinstalled & proxy-configured; read-only verbs only |
 | Prowler | credentialed CSPM posture scan (AWS/Azure/GCP) | installed in the image; read-only by default — never remediation flags |
 | AzureHound | Entra ID and Azure role-assignment collection (`azurehound list`) | installed in the image; the server runs it for Cloud Assessment tasks |
+| CloudFox | read-only AWS situational awareness: endpoints, role trusts, secrets in configuration (`cloudfox aws all-checks`) | installed in the image; the server runs it for Cloud Assessment tasks; reads every enabled region |
+| IAM Access Analyzer | what AWS reports as shared outside the account (`aws accessanalyzer list-findings-v2`) | the server saves the active findings; never create an analyzer |
 | ScoutSuite | multi-cloud read-only posture report | not in the image; use Prowler |
 | Pacu (`barrier-networks/pacu`) | AWS credentialed assessment framework — headless `*__enum*` + `iam__privesc_scan` (read-only path analysis) | Barrier Networks fork, installed in the image; enumeration/scan modules only under this skill |
 | cloud_enum | anonymous cross-provider bucket/resource name enumeration | installed in the image; feed in-scope keywords only |

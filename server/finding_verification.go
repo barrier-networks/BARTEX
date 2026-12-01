@@ -267,16 +267,28 @@ func (s *Server) seedFindingEvidenceSchema() {
 		if err := json.Unmarshal(obj["properties"], &properties); err != nil {
 			return
 		}
-		for _, name := range []string{"counterevidence", "confidence_rationale"} {
+		superseded, _ := json.Marshal(supersededFindingDescriptions)
+		// A property is written when the stored tool lacks it, or still carries a
+		// description this build has replaced; one edited on the Tools page is kept.
+		for _, name := range []string{"counterevidence", "confidence_rationale", "evidence", "reproduction", "remediation"} {
 			if len(properties[name]) == 0 {
 				continue
 			}
 			_, err := s.m.pg.Exec(`UPDATE tools SET schema=jsonb_set(schema,ARRAY['properties',$2::text],$3::jsonb,true),updated_at=now()
-WHERE key=$1 AND system AND NOT(COALESCE(schema->'properties','{}'::jsonb) ? $2)`, "report_finding", name, string(properties[name]))
+WHERE key=$1 AND system AND (NOT(COALESCE(schema->'properties','{}'::jsonb) ? $2)
+  OR schema->'properties'->$2->>'description' IN (SELECT jsonb_array_elements_text($4::jsonb)))`, "report_finding", name, string(properties[name]), string(superseded))
 			if err != nil {
 				log.Printf("[evidence] upgrade report_finding.%s: %v", name, err)
 			}
 		}
 		return
 	}
+}
+
+// supersededFindingDescriptions are report_finding parameter descriptions earlier
+// builds seeded, which a start replaces with the current wording.
+var supersededFindingDescriptions = []string{
+	"evidence/PoC text",
+	"how to reproduce it, for the client report: the numbered steps or exact read-only commands a reader can run to see the same result, with the output to expect.",
+	"how to fix it, for the client report: the specific change to make (setting, policy, command or console path), then how to check the fix worked.",
 }

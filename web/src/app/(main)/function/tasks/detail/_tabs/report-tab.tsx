@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { CheckIcon, CopyIcon, FileTextIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, DownloadIcon, FileTextIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Markdown } from "@/components/markdown";
@@ -15,6 +15,7 @@ export function ReportTab({ taskId }: { taskId: string }) {
   const [report, setReport] = React.useState<string>("");
   const [loading, setLoading] = React.useState(true);
   const [copied, setCopied] = React.useState(false);
+  const [downloading, setDownloading] = React.useState("");
 
   React.useEffect(() => {
     let active = true;
@@ -34,6 +35,24 @@ export function ReportTab({ taskId }: { taskId: string }) {
       active = false;
     };
   }, [taskId]);
+
+  // The client report is fetched with the session token, so it cannot be a plain link.
+  async function download(format: "html" | "pdf") {
+    setDownloading(format);
+    try {
+      const blob = await api.clientReport(taskId, format);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `barrier-report-task-${taskId}.${format}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setDownloading("");
+    }
+  }
 
   async function copy() {
     if (!report) return;
@@ -74,9 +93,15 @@ export function ReportTab({ taskId }: { taskId: string }) {
     <Card>
       <CardHeader className="flex-row items-center justify-between">
         <CardTitle className="flex items-center gap-2 text-sm">
-          <FileTextIcon className="size-4" /> Penetration test report (Markdown)
+          <FileTextIcon className="size-4" /> Report
         </CardTitle>
         <div className="flex gap-2">
+          <Button size="sm" variant="outline" disabled={downloading !== ""} onClick={() => void download("html")}>
+            <DownloadIcon /> {downloading === "html" ? "Preparing…" : "Client report (HTML)"}
+          </Button>
+          <Button size="sm" variant="outline" disabled={downloading !== ""} onClick={() => void download("pdf")}>
+            <DownloadIcon /> {downloading === "pdf" ? "Preparing…" : "Client report (PDF)"}
+          </Button>
           {report && (
             <Button size="sm" variant="outline" onClick={copy}>
               {copied ? <CheckIcon /> : <CopyIcon />} Copy
