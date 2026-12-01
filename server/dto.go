@@ -328,7 +328,6 @@ type FindingDTO struct {
 	VerificationNote      string                     `json:"verification_note"`
 	Counterevidence       string                     `json:"counterevidence,omitempty"`      // what was tested and did not work; optional
 	ConfidenceRationale   string                     `json:"confidence_rationale,omitempty"` // why the conclusion holds; optional
-	Discovery             string                     `json:"discovery,omitempty"`            // how it was found; optional
 	Reproduction          string                     `json:"reproduction,omitempty"`         // how to reproduce it; optional
 	Remediation           string                     `json:"remediation,omitempty"`          // how to fix it; optional
 
@@ -473,7 +472,7 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		ReportStale: f.Report != "" && f.EvidenceVersion != f.ReportEvidenceVersion, TrafficBindings: f.TrafficBindings,
 		PoELevel: f.PoELevel, VerificationStatus: f.VerificationStatus, VerificationNote: f.VerificationNote,
 		Counterevidence: f.Counterevidence, ConfidenceRationale: f.ConfidenceRationale,
-		Discovery: f.Discovery, Reproduction: f.Reproduction, Remediation: f.Remediation,
+		Reproduction: f.Reproduction, Remediation: f.Remediation,
 		VulnClass: f.VulnClass,
 		Name:      f.Name,
 		Severity:  f.Severity,

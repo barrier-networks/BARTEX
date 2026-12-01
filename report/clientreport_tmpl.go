@@ -182,8 +182,6 @@ const clientReportHTML = `<!doctype html>
         <div class="facts">CVSS v3.1 {{.CVSSScore}} ({{.CVSSSeverity}}){{if .CVSSVector}} <span class="mono">{{.CVSSVector}}</span>{{end}}
           &middot; Status: {{.Status}} &middot; Verification: {{.Verification}}{{if gt .PoE 0}} &middot; Proof level {{.PoE}}{{end}}</div>
         {{if .Summary}}<h3>The finding</h3><div class="text">{{.Summary}}</div>{{end}}
-        <h3>How it was found</h3>
-        {{if .Discovery}}<div class="text">{{.Discovery}}</div>{{else}}<p class="muted">Not recorded.</p>{{end}}
         <h3>How to reproduce</h3>
         {{if .Reproduction}}<pre><code>{{.Reproduction}}</code></pre>{{else}}<p class="muted">Not recorded.</p>{{end}}
         <h3>How to fix</h3>

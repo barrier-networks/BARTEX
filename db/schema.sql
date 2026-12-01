@@ -1329,7 +1329,6 @@ ALTER TABLE findings ADD COLUMN IF NOT EXISTS counterevidence TEXT NOT NULL DEFA
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS confidence_rationale TEXT NOT NULL DEFAULT '';
 -- What the client report says about a finding, all optional (empty = not given): how it was
 -- found, how to show it again, and how to fix it.
-ALTER TABLE findings ADD COLUMN IF NOT EXISTS discovery TEXT NOT NULL DEFAULT '';
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS reproduction TEXT NOT NULL DEFAULT '';
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS remediation TEXT NOT NULL DEFAULT '';
 

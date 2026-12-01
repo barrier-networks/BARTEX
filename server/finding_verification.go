@@ -270,7 +270,7 @@ func (s *Server) seedFindingEvidenceSchema() {
 		superseded, _ := json.Marshal(supersededFindingDescriptions)
 		// A property is written when the stored tool lacks it, or still carries a
 		// description this build has replaced; one edited on the Tools page is kept.
-		for _, name := range []string{"counterevidence", "confidence_rationale", "evidence", "discovery", "reproduction", "remediation"} {
+		for _, name := range []string{"counterevidence", "confidence_rationale", "evidence", "reproduction", "remediation"} {
 			if len(properties[name]) == 0 {
 				continue
 			}
@@ -289,7 +289,6 @@ WHERE key=$1 AND system AND (NOT(COALESCE(schema->'properties','{}'::jsonb) ? $2
 // builds seeded, which a start replaces with the current wording.
 var supersededFindingDescriptions = []string{
 	"evidence/PoC text",
-	"how it was found, for the client report: the tool, check, query or file that surfaced it and what you did to confirm it. Plain sentences.",
 	"how to reproduce it, for the client report: the numbered steps or exact read-only commands a reader can run to see the same result, with the output to expect.",
 	"how to fix it, for the client report: the specific change to make (setting, policy, command or console path), then how to check the fix worked.",
 }

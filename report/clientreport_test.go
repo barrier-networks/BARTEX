@@ -59,15 +59,15 @@ func TestClientReportHTMLEmpty(t *testing.T) {
 	}
 }
 
-// Each finding says how it was found, how to reproduce it and how to fix it. The
+// Each finding says how to reproduce it and how to fix it. The
 // fields given with the finding win; a written report's sections fill the gaps.
 func TestClientReportFoundReproduceFix(t *testing.T) {
 	written := "## Overview\n\nA bucket is public.\n\n## Reproduction steps\n\n1. From the written report\n\n```\n## not a heading\n```\n\n## Remediation\n\nBlock public access.\n"
 	fs := []*db.DBFinding{
 		{ID: 1, Name: "Public bucket", Severity: "high", Summary: "Anyone can list it.",
-			Discovery: "Prowler check s3_bucket_public_access failed.", Reproduction: "```sh\naws s3 ls s3://example --no-sign-request\n```",
-			Evidence: "$ aws s3 ls s3://example --no-sign-request\n2026-11-01 report.csv",
-			Report:   written},
+			Reproduction: "```sh\naws s3 ls s3://example --no-sign-request\n```",
+			Evidence:     "$ aws s3 ls s3://example --no-sign-request\n2026-11-01 report.csv",
+			Report:       written},
 		{ID: 2, Name: "No MFA", Severity: "medium", Report: written},
 		{ID: 3, Name: "Bare", Severity: "low"},
 	}
@@ -79,8 +79,7 @@ func TestClientReportFoundReproduceFix(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Cloud Security Assessment Report", "authorised cloud security assessment",
-		"How it was found", "How to reproduce", "How to fix",
-		"Prowler check s3_bucket_public_access failed.",
+		"How to reproduce", "How to fix",
 		// The field, not the written report's steps, in a code block without its fences.
 		"<pre><code>aws s3 ls s3://example --no-sign-request</code></pre>",
 		"<pre><code>$ aws s3 ls s3://example --no-sign-request\n2026-11-01 report.csv</code></pre>",

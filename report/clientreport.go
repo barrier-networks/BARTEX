@@ -80,7 +80,6 @@ type reportFinding struct {
 	Evidence         string
 	Counterevidence  string
 	Confidence       string
-	Discovery        string // how it was found
 	Reproduction     string // how to reproduce it
 	Remediation      string // how to fix it
 	Assets           []int64
@@ -151,7 +150,6 @@ func ClientReportHTML(fs []*db.DBFinding, meta ClientReportMeta, generatedAt tim
 			Counterevidence:  strings.TrimSpace(f.Counterevidence),
 			Confidence:       strings.TrimSpace(f.ConfidenceRationale),
 			// The fields given with the finding win; a written report's sections fill the gaps.
-			Discovery:    firstText(f.Discovery, reportSection(f.Report, "how it was found", "discovery")),
 			Reproduction: codeText(firstText(f.Reproduction, reportSection(f.Report, "reproduction steps", "reproduction", "how to reproduce", "poc"))),
 			Remediation:  firstText(f.Remediation, reportSection(f.Report, "remediation", "how to fix", "recommendation")),
 			Assets:       f.AssetIDs,

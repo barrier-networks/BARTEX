@@ -504,7 +504,6 @@ export interface Finding {
   verification_note?: string; // why the status was reached; empty when verified
   counterevidence?: string; // what was tested and did not work; optional, omitted when empty
   confidence_rationale?: string; // why the conclusion holds; optional, omitted when empty
-  discovery?: string; // how it was found; optional, omitted when empty
   reproduction?: string; // how to reproduce it; optional, omitted when empty
   remediation?: string; // how to fix it; optional, omitted when empty
   id: string;

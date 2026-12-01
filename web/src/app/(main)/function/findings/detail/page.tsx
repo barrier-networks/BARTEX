@@ -191,7 +191,6 @@ function FindingDetailInner() {
               </Card>
               {(
                 [
-                  ["How it was found", finding.discovery],
                   ["How to reproduce", finding.reproduction],
                   ["How to fix", finding.remediation],
                 ] as const
